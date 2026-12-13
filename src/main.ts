@@ -143,7 +143,10 @@ function startFeed(onSubscribed?: () => void) {
       const next = bars.at(-1);
       if (!next || !latest || historyChanged || bars.length !== lastLength || next.startMs !== latest.startMs) {
         const gaps = marketSnapshot(bars)?.gaps ?? 0;
-        if (gaps > lastGaps) dashboard.event("Gap detected", `${gaps} missing`, "warn", true);
+        // A cached timeframe establishes the baseline without a fresh history event.
+        if ((historyChanged || latest) && gaps > lastGaps) {
+          dashboard.event("Gap detected", `${gaps} missing`, "warn", true);
+        }
         lastGaps = gaps;
         lastLength = bars.length;
         if (historyChanged || !latest || !next) {
