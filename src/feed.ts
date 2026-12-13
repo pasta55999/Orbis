@@ -121,7 +121,10 @@ export function createFeed(callbacks: FeedCallbacks, transport: Transport = brow
         if (event.status === "subscribed" && !subscribed) {
           subscribed = true;
           attempt = 0;
-          if (current > 1) for (const [interval, store] of stores) void repair(interval, store);
+          if (current > 1) {
+            for (const [interval, store] of stores) void repair(interval, store);
+            if (selected && !stores.has(active) && !loading) void setInterval(active);
+          }
         }
         return;
       }
@@ -157,6 +160,7 @@ export function createFeed(callbacks: FeedCallbacks, transport: Transport = brow
     active = interval;
     cancelConfirmation();
     loading?.abort();
+    loading = undefined;
     callbacks.onHistoryError(null);
     const cached = stores.get(interval);
     if (cached) {
@@ -183,7 +187,10 @@ export function createFeed(callbacks: FeedCallbacks, transport: Transport = brow
     } catch (error) {
       if (!destroyed && loading === request && !request.signal.aborted) {
         callbacks.onHistoryError(error instanceof Error ? error.message : "History is unavailable");
+        if (loading === request && subscribed && requestedOn !== connection) void setInterval(interval);
       }
+    } finally {
+      if (loading === request) loading = undefined;
     }
   }
 

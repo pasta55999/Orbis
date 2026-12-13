@@ -157,6 +157,44 @@ test("429 repair does not loop; destroy aborts delayed repair and clears a pendi
   assert.equal(h.frames.at(-1)?.bars.length, 1);
 });
 
+test("failed initial history retries once per reconnect and cannot update after destroy", async context => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const h = harness();
+  const initial = h.feed.setInterval("1min");
+  h.requests[0].reject(new Error("Relay unavailable"));
+  await initial;
+  h.drop();
+  context.mock.timers.tick(500);
+  h.subscribed();
+  assert.equal(h.requests.length, 2);
+  h.requests[1].reject(new Error("History rate limit reached"));
+  await Promise.resolve();
+  context.mock.timers.tick(60_000);
+  h.subscribed();
+  assert.equal(h.requests.length, 2);
+  h.drop();
+  context.mock.timers.tick(500);
+  h.subscribed();
+  assert.equal(h.requests.length, 3);
+  h.respond(2);
+  await Promise.resolve();
+  assert.equal(h.frames.at(-1)?.bars.at(-1)?.close, 6);
+  const pending = h.feed.setInterval("15min");
+  h.requests[3].reject(new Error("Relay unavailable"));
+  await pending;
+  h.drop();
+  context.mock.timers.tick(500);
+  h.subscribed();
+  assert.equal(h.requests.at(-1)?.interval, "15min");
+  assert.equal(h.requests.at(-1)?.repair, undefined);
+  const lastFrame = h.frames.at(-1);
+  h.feed.destroy();
+  assert.equal(h.requests.at(-1)?.signal.aborted, true);
+  h.respond(h.requests.length - 1);
+  await Promise.resolve();
+  assert.equal(h.frames.at(-1), lastFrame);
+});
+
 test("destroy closes the stream once and ignores pending history and late ticks", async () => {
   const h = harness();
   const pending = h.feed.setInterval("1min");
