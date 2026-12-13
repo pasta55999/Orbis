@@ -39,7 +39,7 @@ function harness() {
     });
   };
   return { feed, requests, frames, tick, respond, errors, statuses, drop: () => drop(),
-    subscribed: () => emit({ type: "status", mode: "synthetic", status: "subscribed" }),
+    subscribed: (mode: HistorySnapshot["mode"] = "synthetic") => emit({ type: "status", mode, status: "subscribed" }),
     subscriptions: () => subscriptions, closed: () => closed, t };
 }
 
@@ -66,6 +66,32 @@ test("a single subscription serves native timeframes; rapid switches discard lat
   assert.equal(h.frames.at(-1)?.bars.at(-1)?.close, 12);
   assert.equal(h.requests.length, 3);
   assert.equal(h.subscriptions(), 1);
+  h.feed.destroy();
+});
+
+test("a relay mode change replaces cached bars and replays only ticks from the new source", async context => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const h = harness();
+  const initial = h.feed.setInterval("1min");
+  h.subscribed();
+  h.respond(0);
+  await initial;
+  h.tick(30_000, 10);
+  h.drop();
+  context.mock.timers.tick(500);
+  h.subscribed("live");
+  assert.equal(h.requests[1].repair, undefined);
+  assert.deepEqual(h.frames.at(-1)?.bars, []);
+  h.tick(80_000, 20);
+  h.requests[1].resolve({
+    mode: "live", interval: "1min", instrument: { provider: "Twelve Data", symbol: "BTC/USD", venue: "Binance" },
+    asOfMs: h.t, rows: [{ datetime: "2025-01-01 07:59:00", open: 5, high: 7, low: 4, close: 6 }],
+  });
+  await Promise.resolve();
+  const bars = h.frames.at(-1)!.bars;
+  assert.equal(bars.some(bar => bar.startMs === h.t), false);
+  assert.equal(bars.at(-1)?.close, 20);
+  assert(bars.every(bar => bar.instrument.provider === "Twelve Data"));
   h.feed.destroy();
 });
 

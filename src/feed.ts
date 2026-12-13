@@ -42,7 +42,8 @@ export function createFeed(callbacks: FeedCallbacks, transport: Transport = brow
   const bufferLimit = 65_536;
   let active: Interval = "1min";
   let loading: AbortController | undefined;
-  let mode: FeedMode = "synthetic";
+  let mode: FeedMode | undefined;
+  let selected = false;
   let destroyed = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let close: (() => void) | undefined;
@@ -59,7 +60,7 @@ export function createFeed(callbacks: FeedCallbacks, transport: Transport = brow
     try {
       const data = await transport.fetchHistory(interval, request.signal, true);
       if (request.signal.aborted) return;
-      if (data.interval !== interval || data.instrument.provider !== store.instrument.provider ||
+      if (data.interval !== interval || (mode !== undefined && data.mode !== mode) || data.instrument.provider !== store.instrument.provider ||
           data.instrument.symbol !== store.instrument.symbol || data.instrument.venue !== store.instrument.venue) {
         throw new Error("Repair source did not match");
       }
@@ -102,12 +103,21 @@ export function createFeed(callbacks: FeedCallbacks, transport: Transport = brow
     if (destroyed) return;
     const current = ++connection;
     subscribed = false;
-    if (current > 1) callbacks.onStatus(mode, "connecting");
+    if (current > 1) callbacks.onStatus(mode ?? "synthetic", "connecting");
     close = transport.subscribe(event => {
       if (destroyed || current !== connection) return;
       if (event.type === "status") {
+        const changed = mode !== undefined && mode !== event.mode;
         mode = event.mode;
+        if (changed) {
+          loading?.abort();
+          cancelConfirmation();
+          abortRepairs();
+          stores.clear();
+          buffered.length = 0;
+        }
         callbacks.onStatus(mode, event.status);
+        if (changed && selected) void setInterval(active);
         if (event.status === "subscribed" && !subscribed) {
           subscribed = true;
           attempt = 0;
@@ -134,46 +144,51 @@ export function createFeed(callbacks: FeedCallbacks, transport: Transport = brow
       close = undefined;
       cancelConfirmation();
       abortRepairs();
-      callbacks.onStatus(mode, "offline");
+      callbacks.onStatus(mode ?? "synthetic", "offline");
       if (!destroyed) retry = setTimeout(connect, Math.min(15_000, 500 * 2 ** attempt++));
     }, current === 1);
   }
 
   connect();
 
+  async function setInterval(interval: Interval) {
+    if (destroyed) return;
+    selected = true;
+    active = interval;
+    cancelConfirmation();
+    loading?.abort();
+    callbacks.onHistoryError(null);
+    const cached = stores.get(interval);
+    if (cached) {
+      callbacks.onData(active, cached.bars);
+      return;
+    }
+    callbacks.onData(active, []);
+    const request = new AbortController();
+    const requestedOn = connection;
+    loading = request;
+    try {
+      const data = await transport.fetchHistory(interval, request.signal);
+      if (destroyed || loading !== request || request.signal.aborted) return;
+      if (data.interval !== interval) throw new Error("History timeframe did not match");
+      if (mode !== undefined && data.mode !== mode) throw new Error("History source did not match");
+      mode ??= data.mode;
+      const store = new CandleStore(data.instrument, interval);
+      store.applyHistory(data.rows, data.asOfMs);
+      if (!store.bars.length) throw new Error("History contained no usable candles");
+      for (const tick of buffered) store.applyTick(tick);
+      stores.set(interval, store);
+      callbacks.onData(active, store.bars);
+      if (subscribed && requestedOn !== connection) void repair(interval, store);
+    } catch (error) {
+      if (!destroyed && loading === request && !request.signal.aborted) {
+        callbacks.onHistoryError(error instanceof Error ? error.message : "History is unavailable");
+      }
+    }
+  }
+
   return {
-    async setInterval(interval: Interval) {
-      if (destroyed) return;
-      active = interval;
-      cancelConfirmation();
-      loading?.abort();
-      callbacks.onHistoryError(null);
-      const cached = stores.get(interval);
-      if (cached) {
-        callbacks.onData(active, cached.bars);
-        return;
-      }
-      callbacks.onData(active, []);
-      const request = new AbortController();
-      const requestedOn = connection;
-      loading = request;
-      try {
-        const data = await transport.fetchHistory(interval, request.signal);
-        if (destroyed || loading !== request || request.signal.aborted) return;
-        if (data.interval !== interval) throw new Error("History timeframe did not match");
-        const store = new CandleStore(data.instrument, interval);
-        store.applyHistory(data.rows, data.asOfMs);
-        if (!store.bars.length) throw new Error("History contained no usable candles");
-        for (const tick of buffered) store.applyTick(tick);
-        stores.set(interval, store);
-        callbacks.onData(active, store.bars);
-        if (subscribed && requestedOn !== connection) void repair(interval, store);
-      } catch (error) {
-        if (!destroyed && loading === request && !request.signal.aborted) {
-          callbacks.onHistoryError(error instanceof Error ? error.message : "History is unavailable");
-        }
-      }
-    },
+    setInterval,
     destroy() {
       if (destroyed) return;
       destroyed = true;
