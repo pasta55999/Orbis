@@ -25,9 +25,14 @@ export function displayCandle(selection: Inspection | null, latest?: Candle) {
   text("note", !bar ? (selection ? "No candle received for this interval" : "Waiting for history")
     : bar.provisional ? `${bar.origin === "quote" ? "Quotes" : bar.origin === "provider" ? "Open REST candle" : "REST + quotes"} · Awaiting official history`
       : bar.reconciled ? `History verified · Values ${bar.valuesChanged ? "corrected" : "unchanged"}` : "REST history · Confirmed");
+  const pinned = selection?.pinned;
+  const announcement = pinned ? ["stamp", "stage", "note"].map(id => el(id).textContent) : [];
   for (const field of ["open", "high", "low", "close"] as const) {
-    text(field === "high" || field === "low" ? `bar-${field}` : field, bar ? number.format(bar[field]) : "—");
+    const value = bar ? number.format(bar[field]) : "—";
+    text(field === "high" || field === "low" ? `bar-${field}` : field, value);
+    if (pinned && bar) announcement.push(`${field} ${value}`);
   }
+  text("candle-announcement", announcement.join(". "));
 }
 
 export function createDashboard(signal: AbortSignal) {

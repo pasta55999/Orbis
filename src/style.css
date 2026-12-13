@@ -120,6 +120,7 @@ footer { justify-content: space-between; flex-wrap: wrap; padding: 13px 0; }
 .hint { display: none; }
 #history-error { color: var(--red); margin-bottom: 10px; }
 .state { justify-content: space-between; }
+#candle-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 #stage {
   background: color-mix(in srgb, currentColor 10%, transparent); font-weight: 550;
   padding: 4px 9px; font-size: 12px; border-radius: 5px;
