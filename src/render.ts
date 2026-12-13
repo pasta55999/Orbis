@@ -82,7 +82,7 @@ export function paintChart(ctx: CanvasRenderingContext2D, frame: Frame): void {
     ctx.fillStyle = ctx.strokeStyle = bar.close >= bar.open ? "#42d9ac" : "#ff7888";
     line(ctx, cx, project(bar.high, price, y), cx, project(bar.low, price, y));
     ctx.fillRect(cx - body / 2, Math.min(open, close), body, Math.max(1, Math.abs(close - open)));
-    ctx.fillStyle = bar.reconciled ? "#b8a3ff" : bar.origin === "quote" ? "#8ab7ff" : bar.provisional ? "#e6edf5" : "#4f6983";
+    ctx.fillStyle = bar.reconciled ? "#b8a3ff" : bar.origin !== "provider" ? "#8ab7ff" : bar.provisional ? "#e6edf5" : "#4f6983";
     const slot = body / 0.66;
     ctx.fillRect(cx - slot * 0.43, y.to, slot * 0.86, 3);
   }

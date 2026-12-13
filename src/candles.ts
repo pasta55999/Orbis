@@ -108,7 +108,7 @@ export class CandleStore {
       const prior = byStart.get(row.startMs);
       const provisional = row.startMs + this.#durationMs > receivedAtMs;
       if (closedOnly && provisional) continue;
-      if (provisional && prior && (prior.origin === "quote" || !prior.provisional)) continue;
+      if (provisional && prior && (prior.origin !== "provider" || !prior.provisional)) continue;
       const changed = prior !== undefined && !sameValues(prior, row);
       if (prior?.origin === "provider" && prior.provisional === provisional && !changed) continue;
       const repaired = !provisional && prior !== undefined;
@@ -149,15 +149,15 @@ export class CandleStore {
     }
     quotes.seen.add(fingerprint);
 
-    const quote = prior?.origin === "quote" ? prior : undefined;
+    const seeded = prior !== undefined && prior.origin !== "quote";
     const price = tick.price;
     const bar: Candle = {
       instrument: this.instrument, interval: this.interval, startMs,
-      open: quote && tick.timeMs >= quotes.firstMs ? quote.open : price,
-      high: quote ? Math.max(quote.high, price) : price,
-      low: quote ? Math.min(quote.low, price) : price,
-      close: quote && tick.timeMs < quotes.lastMs ? quote.close : price,
-      volume: null, origin: "quote", provisional: true,
+      open: prior && (seeded || tick.timeMs >= quotes.firstMs) ? prior.open : price,
+      high: prior ? Math.max(prior.high, price) : price,
+      low: prior ? Math.min(prior.low, price) : price,
+      close: prior && tick.timeMs < quotes.lastMs ? prior.close : price,
+      volume: null, origin: seeded ? "provider+quote" : "quote", provisional: true,
       reconciled: false, valuesChanged: false, repairedAtMs: null,
     };
     quotes.firstMs = Math.min(quotes.firstMs, tick.timeMs);

@@ -40,12 +40,17 @@ test("UNIX seconds normalize to milliseconds; live OHLC uses event-time order an
   assert.equal(store.applyTick(tick(40_000, NaN)), "invalid");
 });
 
-test("current provider and quote snapshots don't mix; closed REST takes precedence", () => {
+test("live ticks extend open REST OHLC provisionally; closed REST takes precedence", () => {
   const store = new CandleStore(instrument, "1min");
   store.applyHistory([row(0, { volume: "42" })], start + 40_000);
   assert.equal(store.bars[0].provisional, true);
   store.applyTick(tick(45_000, 111));
-  assert.deepEqual([store.bars[0].open, store.bars[0].high, store.bars[0].volume], [111, 111, null]);
+  assert.deepEqual([store.bars[0].open, store.bars[0].high, store.bars[0].low, store.bars[0].close, store.bars[0].volume],
+    [100, 111, 90, 111, null]);
+  assert.equal(store.bars[0].origin, "provider+quote");
+  assert.equal(store.bars[0].provisional, true);
+  store.applyTick(tick(30_000, 85));
+  assert.deepEqual([store.bars[0].open, store.bars[0].low, store.bars[0].close], [100, 85, 111]);
   assert.equal(store.applyHistory([row(0)], start + 50_000).updated, 0);
   const repairedAt = start + minute;
   assert.equal(store.applyHistory([row(0, { high: "113" })], repairedAt).updated, 1);
