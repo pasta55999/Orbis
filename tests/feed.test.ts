@@ -212,6 +212,51 @@ test("destroy closes the stream once and ignores pending history and late ticks"
   assert.deepEqual(h.frames, [{ interval: "1min", bars: [] }]);
 });
 
+test("a rate-limited first 15m load retries after the budget window without reconnecting", async context => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const h = harness();
+  h.subscribed();
+  const initial = h.feed.setInterval("15min");
+  const rateLimited = () => Object.assign(new Error("History rate limit reached"), { status: 429 });
+  h.requests[0].reject(rateLimited());
+  await initial;
+  assert.deepEqual(h.frames.at(-1), { interval: "15min", bars: [] });
+  context.mock.timers.tick(59_999);
+  assert.equal(h.requests.length, 1);
+  context.mock.timers.tick(1);
+  assert.deepEqual(h.requests.map(({ interval, repair }) => [interval, repair]), [
+    ["15min", undefined], ["15min", undefined],
+  ]);
+  h.respond(1);
+  await Promise.resolve();
+  assert.equal(h.frames.at(-1)?.bars.at(-1)?.close, 6);
+  assert.equal(h.subscriptions(), 1);
+  assert.equal(h.errors.at(-1), null);
+
+  const limited = h.feed.setInterval("5min");
+  h.requests[2].reject(rateLimited());
+  await limited;
+  context.mock.timers.tick(60_000);
+  h.requests[3].reject(rateLimited());
+  await Promise.resolve();
+  context.mock.timers.tick(120_000);
+  assert.equal(h.requests.length, 4);
+
+  const pending = h.feed.setInterval("1min");
+  h.requests[4].reject(rateLimited());
+  await pending;
+  await h.feed.setInterval("15min");
+  context.mock.timers.tick(60_000);
+  assert.equal(h.requests.length, 5);
+
+  const last = h.feed.setInterval("1min");
+  h.requests[5].reject(rateLimited());
+  await last;
+  h.feed.destroy();
+  context.mock.timers.tick(60_000);
+  assert.equal(h.requests.length, 6);
+});
+
 test("healthy rollover coalesces close repair and applies only returned closed bars", async context => {
   context.mock.timers.enable({ apis: ["Date", "setTimeout"] });
   const h = harness();

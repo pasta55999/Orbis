@@ -18,7 +18,10 @@ const browserTransport: Transport = {
     const smoke = new URLSearchParams(location.search).get("smoke");
     const fixture = smoke === "repair" || smoke === "confirm" ? `&smoke=${smoke}` : "";
     const response = await fetch(`/api/history?interval=${interval}${repair ? "&repair=1" : ""}${fixture}`, { signal });
-    if (!response.ok) throw new Error(response.status === 429 ? "History rate limit reached" : "History is unavailable");
+    if (!response.ok) {
+      throw Object.assign(new Error(response.status === 429 ? "History rate limit reached" : "History is unavailable"),
+        { status: response.status });
+    }
     return await response.json() as HistorySnapshot;
   },
   subscribe(receive, onClose, initial) {
@@ -46,6 +49,7 @@ export function createFeed(callbacks: FeedCallbacks, transport: Transport = brow
   let selected = false;
   let destroyed = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
+  let historyRetry: ReturnType<typeof setTimeout> | undefined;
   let close: (() => void) | undefined;
   let attempt = 0;
   let connection = 0;
@@ -154,8 +158,14 @@ export function createFeed(callbacks: FeedCallbacks, transport: Transport = brow
 
   connect();
 
-  async function setInterval(interval: Interval) {
+  function setInterval(interval: Interval) {
+    return loadHistory(interval, true);
+  }
+
+  async function loadHistory(interval: Interval, retryRateLimit: boolean) {
     if (destroyed) return;
+    clearTimeout(historyRetry);
+    historyRetry = undefined;
     selected = true;
     active = interval;
     cancelConfirmation();
@@ -188,6 +198,10 @@ export function createFeed(callbacks: FeedCallbacks, transport: Transport = brow
       if (!destroyed && loading === request && !request.signal.aborted) {
         callbacks.onHistoryError(error instanceof Error ? error.message : "History is unavailable");
         if (loading === request && subscribed && requestedOn !== connection) void setInterval(interval);
+        else if (loading === request && !destroyed && retryRateLimit &&
+            error instanceof Error && "status" in error && error.status === 429) {
+          historyRetry = setTimeout(() => void loadHistory(interval, false), 60_000);
+        }
       }
     } finally {
       if (loading === request) loading = undefined;
@@ -200,6 +214,7 @@ export function createFeed(callbacks: FeedCallbacks, transport: Transport = brow
       if (destroyed) return;
       destroyed = true;
       clearTimeout(retry);
+      clearTimeout(historyRetry);
       cancelConfirmation();
       loading?.abort();
       abortRepairs();
