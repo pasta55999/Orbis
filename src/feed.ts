@@ -1,6 +1,9 @@
 import { CandleStore } from "./candles.ts";
 import { intervalMs } from "./contracts.ts";
 import type { Candle, FeedMode, HistorySnapshot, Interval, PriceTick, StreamEvent, StreamStatus } from "./contracts.ts";
+import { createSyntheticTransport } from "./synthetic.ts";
+
+declare const __ORBIS_STATIC_DEMO__: boolean | undefined;
 
 interface FeedCallbacks {
   onData(interval: Interval, candles: readonly Candle[]): void;
@@ -8,7 +11,7 @@ interface FeedCallbacks {
   onHistoryError(error: string | null): void;
 }
 
-interface Transport {
+export interface Transport {
   fetchHistory(interval: Interval, signal: AbortSignal, repair?: boolean): Promise<HistorySnapshot>;
   subscribe(receive: (event: StreamEvent) => void, onClose: () => void, initial?: boolean): () => void;
 }
@@ -38,7 +41,13 @@ const browserTransport: Transport = {
   },
 };
 
-export function createFeed(callbacks: FeedCallbacks, transport: Transport = browserTransport) {
+function defaultTransport(): Transport {
+  return typeof __ORBIS_STATIC_DEMO__ !== "undefined" && __ORBIS_STATIC_DEMO__
+    ? createSyntheticTransport()
+    : browserTransport;
+}
+
+export function createFeed(callbacks: FeedCallbacks, transport: Transport = defaultTransport()) {
   const stores = new Map<Interval, CandleStore>();
   const repairs = new Map<Interval, AbortController>();
   const buffered: PriceTick[] = [];

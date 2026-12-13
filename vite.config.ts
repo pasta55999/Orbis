@@ -5,4 +5,11 @@ const proxy = {
   "/api/stream": { target: "ws://127.0.0.1:8787", ws: true },
 };
 
-export default defineConfig({ server: { proxy }, preview: { proxy } });
+export default defineConfig({
+  base: "./",
+  define: {
+    __ORBIS_STATIC_DEMO__: JSON.stringify(process.env.ORBIS_STATIC_DEMO === "1"),
+  },
+  server: { proxy },
+  preview: { proxy },
+});
