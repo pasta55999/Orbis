@@ -2,7 +2,7 @@
 
 *A complete view of the market*
 
-Orbis is a framework-independent financial charting library built from scratch. The demo page and candle store are in place. Chart rendering and the app's live relay are not implemented yet.
+Orbis is a framework-independent financial charting library built from scratch. The demo draws synthetic one-minute candles. The app's live relay is not implemented yet.
 
 ## Run locally
 
@@ -25,4 +25,8 @@ The session preflight confirmed Twelve Data history at all three intervals and a
 
 ## Candle store smoke check
 
-Run `npm test` for deterministic history validation, quote bucketing and REST reconciliation tests. The tests use synthetic data and do not require credentials. The demo page does not display market data yet.
+Run `npm test` for deterministic history validation, quote bucketing, REST reconciliation and viewport math. The tests use synthetic data and do not require credentials.
+
+## Historical chart smoke check
+
+Run `npm run dev`, then use the demo page to drag the plot, zoom with the wheel and buttons, click a candle, and step through candles with the arrow keys. Escape clears the pinned candle. Narrow the browser window to check sizing. The chart API takes sorted candles from the store; style its container to give it a size and stack the two canvases as in `src/style.css`. Call `destroy()` when removing the chart.

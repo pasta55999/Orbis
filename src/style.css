@@ -1,0 +1,57 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, sans-serif;
+  color: #f1f6fb;
+  background: #0b111a;
+}
+
+body { margin: 0; }
+
+.shell {
+  width: min(1100px, calc(100% - 32px));
+  margin: clamp(20px, 5vh, 52px) auto;
+}
+
+.brand { margin-bottom: 22px; }
+h1, h2, p { margin: 0; }
+h1 { font-size: clamp(30px, 5vw, 44px); line-height: 1.1; }
+h2 { font-size: 23px; margin-top: 3px; }
+.brand p, .hint { color: #a5b8cb; }
+.brand p { margin-top: 6px; }
+
+.panel {
+  background: #111b28;
+  border: 1px solid #293b4d;
+  border-radius: 14px;
+  padding: clamp(10px, 2vw, 18px);
+}
+
+.toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.eyebrow { color: #83ecd0; font-size: 13px; }
+.actions { display: flex; gap: 6px; }
+button {
+  width: 40px;
+  height: 40px;
+  font: inherit;
+  font-size: 22px;
+  color: inherit;
+  background: #192a3b;
+  border: 1px solid #344c63;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+button:hover { background: #24405a; }
+button:focus-visible, canvas:focus-visible { outline: 2px solid #83ecd0; outline-offset: 2px; }
+.inspection { margin-top: 12px; min-height: 2.75em; color: #d4e2ef; font-size: 13px; }
+
+.plot { position: relative; height: clamp(250px, 52vh, 490px); }
+.plot canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.plot canvas:last-child { touch-action: none; cursor: crosshair; }
+.hint { margin: 12px 0 0; font-size: 13px; }

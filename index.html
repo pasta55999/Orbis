@@ -6,10 +6,26 @@
     <title>Orbis — A complete view of the market</title>
   </head>
   <body>
-    <main>
-      <h1>Orbis</h1>
-      <p>A complete view of the market</p>
-      <div id="chart"></div>
+    <main class="shell">
+      <header class="brand">
+        <h1>Orbis</h1>
+        <p>A complete view of the market</p>
+      </header>
+      <section class="panel" aria-labelledby="instrument">
+        <header class="toolbar">
+          <div>
+            <p class="eyebrow">Synthetic history · 1 minute · UTC</p>
+            <h2 id="instrument">BTC/USD</h2>
+          </div>
+          <div class="actions">
+            <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
+            <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
+          </div>
+        </header>
+        <p id="inspection" class="inspection" aria-live="polite">Point at or select a candle to inspect it.</p>
+        <div id="chart" class="plot"></div>
+      </section>
+      <p class="hint">Drag to pan · Scroll or use + / − to zoom · Click or use arrow keys to inspect · Times in UTC</p>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>
