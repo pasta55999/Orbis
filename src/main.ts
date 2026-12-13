@@ -48,7 +48,8 @@ function switchChart(interval: Interval) {
       return;
     }
     const provenance = bar.reconciled ? (bar.valuesChanged ? "Reconciled · Values corrected" : "Reconciled · Values unchanged")
-      : bar.origin === "quote" ? "Provisional quotes" : bar.provisional ? "Open REST candle" : "REST history";
+      : bar.origin === "provider+quote" ? "Provisional REST + quotes"
+        : bar.origin === "quote" ? "Provisional quotes" : bar.provisional ? "Open REST candle" : "REST history";
     inspector.textContent = `${time(bar.startMs)} · ${provenance} · O ${number.format(bar.open)} · H ${number.format(bar.high)} · L ${number.format(bar.low)} · C ${number.format(bar.close)}`;
   });
   chart.onViewChange(({ held, newBars }) => {

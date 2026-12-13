@@ -14,6 +14,8 @@ const clients = new WebSocketServer({ noServer: true });
 const ttl = 60_000;
 const cache = new Map<string, { until: number; value: Promise<HistorySnapshot> }>();
 const repairBars = 32;
+const historyBudget = 4;
+const requestStarts: number[] = [];
 const fixtureStart = Date.UTC(2025, 0, 1, 8);
 const fixtureEdge = fixtureStart + 192 * intervalMs["1min"];
 let fixtureElapsed = 0;
@@ -36,12 +38,12 @@ function send(response: ServerResponse, statusCode: number, body: unknown) {
   response.end(JSON.stringify(body));
 }
 
-function fixtureHistory(interval: Interval, repair: boolean, smoke: boolean): HistorySnapshot {
+function fixtureHistory(interval: Interval, repair: boolean, smoke: string | null): HistorySnapshot {
   const duration = intervalMs[interval];
-  const asOfMs = fixtureEdge + Math.max(fixtureElapsed, smoke && repair ? intervalMs["1min"] : 0);
+  const asOfMs = fixtureEdge + Math.max(fixtureElapsed, smoke === "repair" && repair ? intervalMs["1min"] : 0);
   const end = Math.floor(fixtureEdge / duration) * duration;
   let previous = 96_350;
-  const gapStart = smoke ? 165 : 155;
+  const gapStart = smoke === "repair" || smoke === "confirm" ? 165 : 155;
   const rows = Array.from({ length: 192 }, (_, i) => {
     const open = previous;
     const close = open + 2 + 8 * Math.sin(i / 15) + 18 * Math.sin(i * 1.7) + 11 * Math.cos(i * 2.3);
@@ -51,7 +53,7 @@ function fixtureHistory(interval: Interval, repair: boolean, smoke: boolean): Hi
       open, close, high: Math.max(open, close) + 13, low: Math.min(open, close) - 13,
     };
   }).filter((_, i) => (!repair || i >= 192 - (repairBars - 1)) && i !== gapStart && i !== gapStart + 1);
-  if (repair && smoke && interval === "1min") {
+  if (repair && interval === "1min" && (smoke === "repair" || (smoke === "confirm" && asOfMs >= fixtureEdge + duration))) {
     rows.push({
       datetime: new Date(fixtureEdge).toISOString().slice(0, 19),
       open: 96_745, high: 96_875, low: 96_720, close: 96_780,
@@ -78,14 +80,20 @@ async function providerHistory(interval: Interval, repair: boolean): Promise<His
   return { instrument, mode, interval, asOfMs, rows: body.values };
 }
 
-function history(interval: Interval, repair: boolean, smoke: boolean): Promise<HistorySnapshot> {
+function history(interval: Interval, repair: boolean, smoke: string | null): Promise<HistorySnapshot> {
   if (!key) return Promise.resolve(fixtureHistory(interval, repair, smoke));
   const cacheKey = `${interval}:${repair}`;
   const now = Date.now();
   const existing = cache.get(cacheKey);
   if (existing && existing.until > now) return existing.value;
+  while (requestStarts.length && requestStarts[0] <= now - ttl) requestStarts.shift();
+  if (requestStarts.length >= historyBudget) throw new HistoryError(429);
+  requestStarts.push(now);
   const value = providerHistory(interval, repair);
-  cache.set(cacheKey, { until: now + (repair ? 5_000 : ttl), value });
+  cache.set(cacheKey, { until: Infinity, value });
+  void value.then(() => {
+    if (cache.get(cacheKey)?.value === value) cache.set(cacheKey, { until: Date.now() + (repair ? 5_000 : ttl), value });
+  }, () => {});
   void value.catch(error => {
     if (cache.get(cacheKey)?.value !== value) return;
     if (error instanceof HistoryError && error.status === 429) cache.set(cacheKey, { until: Date.now() + ttl, value });
@@ -183,7 +191,7 @@ const server = createServer(async (request, response) => {
   if (request.method !== "GET" || url.pathname !== "/api/history") return send(response, 404, { error: "Not found" });
   if (interval !== "1min" && interval !== "5min" && interval !== "15min") return send(response, 400, { error: "Invalid interval" });
   try {
-    send(response, 200, await history(interval, url.searchParams.get("repair") === "1", url.searchParams.get("smoke") === "repair"));
+    send(response, 200, await history(interval, url.searchParams.get("repair") === "1", url.searchParams.get("smoke")));
   } catch (error) {
     const code = error instanceof HistoryError ? error.status : 502;
     send(response, code, { error: code === 429 ? "Provider rate limit reached" : "History is unavailable" });

@@ -38,7 +38,7 @@ export interface Candle extends Ohlcv {
   readonly instrument: Instrument;
   readonly interval: Interval;
   readonly startMs: number;
-  readonly origin: "provider" | "quote";
+  readonly origin: "provider" | "quote" | "provider+quote";
   readonly provisional: boolean;
   readonly reconciled: boolean;
   readonly valuesChanged: boolean;

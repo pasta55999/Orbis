@@ -39,7 +39,7 @@ function harness() {
     });
   };
   return { feed, requests, frames, tick, respond, errors, statuses, drop: () => drop(),
-    subscribed: () => emit({ type: "status", mode: "synthetic", status: "subscribed" }),
+    subscribed: (mode: HistorySnapshot["mode"] = "synthetic") => emit({ type: "status", mode, status: "subscribed" }),
     subscriptions: () => subscriptions, closed: () => closed, t };
 }
 
@@ -69,6 +69,32 @@ test("a single subscription serves native timeframes; rapid switches discard lat
   h.feed.destroy();
 });
 
+test("a relay mode change replaces cached bars and replays only ticks from the new source", async context => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const h = harness();
+  const initial = h.feed.setInterval("1min");
+  h.subscribed();
+  h.respond(0);
+  await initial;
+  h.tick(30_000, 10);
+  h.drop();
+  context.mock.timers.tick(500);
+  h.subscribed("live");
+  assert.equal(h.requests[1].repair, undefined);
+  assert.deepEqual(h.frames.at(-1)?.bars, []);
+  h.tick(80_000, 20);
+  h.requests[1].resolve({
+    mode: "live", interval: "1min", instrument: { provider: "Twelve Data", symbol: "BTC/USD", venue: "Binance" },
+    asOfMs: h.t, rows: [{ datetime: "2025-01-01 07:59:00", open: 5, high: 7, low: 4, close: 6 }],
+  });
+  await Promise.resolve();
+  const bars = h.frames.at(-1)!.bars;
+  assert.equal(bars.some(bar => bar.startMs === h.t), false);
+  assert.equal(bars.at(-1)?.close, 20);
+  assert(bars.every(bar => bar.instrument.provider === "Twelve Data"));
+  h.feed.destroy();
+});
+
 test("reconnect backs off, repairs after subscription, and ignores omitted buckets and late ticks", async context => {
   context.mock.timers.enable({ apis: ["setTimeout"] });
   const h = harness();
@@ -91,7 +117,11 @@ test("reconnect backs off, repairs after subscription, and ignores omitted bucke
   assert.equal(h.requests.length, 1);
   h.subscribed();
   assert.deepEqual(h.statuses.slice(-3), ["offline", "connecting", "subscribed"]);
-  assert.equal(h.requests[1].repair, true);
+  assert.deepEqual(h.requests.map(({ interval, repair }) => [interval, repair]), [
+    ["1min", undefined], ["1min", true],
+  ]);
+  h.subscribed();
+  assert.equal(h.requests.length, 2, "duplicate subscribed status must not request another repair");
   h.tick(125_000, 20);
   h.respond(1, true);
   await Promise.resolve();
@@ -131,6 +161,44 @@ test("429 repair does not loop; destroy aborts delayed repair and clears a pendi
   assert.equal(h.frames.at(-1)?.bars.length, 1);
 });
 
+test("failed initial history retries once per reconnect and cannot update after destroy", async context => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const h = harness();
+  const initial = h.feed.setInterval("1min");
+  h.requests[0].reject(new Error("Relay unavailable"));
+  await initial;
+  h.drop();
+  context.mock.timers.tick(500);
+  h.subscribed();
+  assert.equal(h.requests.length, 2);
+  h.requests[1].reject(new Error("History rate limit reached"));
+  await Promise.resolve();
+  context.mock.timers.tick(60_000);
+  h.subscribed();
+  assert.equal(h.requests.length, 2);
+  h.drop();
+  context.mock.timers.tick(500);
+  h.subscribed();
+  assert.equal(h.requests.length, 3);
+  h.respond(2);
+  await Promise.resolve();
+  assert.equal(h.frames.at(-1)?.bars.at(-1)?.close, 6);
+  const pending = h.feed.setInterval("15min");
+  h.requests[3].reject(new Error("Relay unavailable"));
+  await pending;
+  h.drop();
+  context.mock.timers.tick(500);
+  h.subscribed();
+  assert.equal(h.requests.at(-1)?.interval, "15min");
+  assert.equal(h.requests.at(-1)?.repair, undefined);
+  const lastFrame = h.frames.at(-1);
+  h.feed.destroy();
+  assert.equal(h.requests.at(-1)?.signal.aborted, true);
+  h.respond(h.requests.length - 1);
+  await Promise.resolve();
+  assert.equal(h.frames.at(-1), lastFrame);
+});
+
 test("destroy closes the stream once and ignores pending history and late ticks", async () => {
   const h = harness();
   const pending = h.feed.setInterval("1min");
@@ -142,4 +210,112 @@ test("destroy closes the stream once and ignores pending history and late ticks"
   assert.equal(h.requests[0].signal.aborted, true);
   assert.equal(h.closed(), 1);
   assert.deepEqual(h.frames, [{ interval: "1min", bars: [] }]);
+});
+
+test("a rate-limited first 15m load retries after the budget window without reconnecting", async context => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const h = harness();
+  h.subscribed();
+  const initial = h.feed.setInterval("15min");
+  const rateLimited = () => Object.assign(new Error("History rate limit reached"), { status: 429 });
+  h.requests[0].reject(rateLimited());
+  await initial;
+  assert.deepEqual(h.frames.at(-1), { interval: "15min", bars: [] });
+  context.mock.timers.tick(59_999);
+  assert.equal(h.requests.length, 1);
+  context.mock.timers.tick(1);
+  assert.deepEqual(h.requests.map(({ interval, repair }) => [interval, repair]), [
+    ["15min", undefined], ["15min", undefined],
+  ]);
+  h.respond(1);
+  await Promise.resolve();
+  assert.equal(h.frames.at(-1)?.bars.at(-1)?.close, 6);
+  assert.equal(h.subscriptions(), 1);
+  assert.equal(h.errors.at(-1), null);
+
+  const limited = h.feed.setInterval("5min");
+  h.requests[2].reject(rateLimited());
+  await limited;
+  context.mock.timers.tick(60_000);
+  h.requests[3].reject(rateLimited());
+  await Promise.resolve();
+  context.mock.timers.tick(120_000);
+  assert.equal(h.requests.length, 4);
+
+  const pending = h.feed.setInterval("1min");
+  h.requests[4].reject(rateLimited());
+  await pending;
+  await h.feed.setInterval("15min");
+  context.mock.timers.tick(60_000);
+  assert.equal(h.requests.length, 5);
+
+  const last = h.feed.setInterval("1min");
+  h.requests[5].reject(rateLimited());
+  await last;
+  h.feed.destroy();
+  context.mock.timers.tick(60_000);
+  assert.equal(h.requests.length, 6);
+});
+
+test("healthy rollover coalesces close repair and applies only returned closed bars", async context => {
+  context.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const h = harness();
+  const initial = h.feed.setInterval("1min");
+  h.respond(0);
+  await initial;
+  h.subscribed();
+  h.tick(30_000, 10);
+  h.tick(125_000, 20);
+  h.tick(126_000, 21);
+  context.mock.timers.tick(2_000);
+  assert.equal(h.requests.length, 2);
+  assert.equal(h.requests[1].repair, true);
+  h.requests[1].resolve({
+    interval: "1min", mode: "synthetic", instrument: { provider: "Fixture", symbol: "BTC/USD", venue: "Example" },
+    asOfMs: h.t + 126_000,
+    rows: [{ datetime: "2025-01-01 08:00:00", open: 10, high: 30, low: 9, close: 15 },
+      { datetime: "2025-01-01 08:02:00", open: 20, high: 99, low: 19, close: 22 }],
+  });
+  await Promise.resolve();
+  const bars = h.frames.at(-1)!.bars;
+  assert.equal(bars.find(b => b.startMs === h.t)?.high, 30);
+  assert.equal(bars.find(b => b.startMs === h.t)?.provisional, false);
+  assert.equal(bars.some(b => b.startMs === h.t + 60_000), false);
+  assert.equal(bars.at(-1)?.high, 21);
+  h.tick(185_000, 23);
+  context.mock.timers.tick(59_999);
+  assert.equal(h.requests.length, 2);
+  context.mock.timers.tick(1);
+  assert.equal(h.requests.length, 3);
+  assert.equal(h.subscriptions(), 1);
+  h.feed.destroy();
+  assert(h.requests[2].signal.aborted);
+});
+
+test("a rollover replayed from buffered quotes queues active-timeframe confirmation", async context => {
+  context.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const h = harness();
+  h.subscribed();
+  const initial = h.feed.setInterval("1min");
+  h.respond(0);
+  await initial;
+  h.tick(60_000, 10);
+  h.tick(305_000, 20);
+  const selected = h.feed.setInterval("5min");
+  h.respond(1);
+  await selected;
+  assert.equal(h.frames.at(-1)?.bars.find(bar => bar.startMs === h.t)?.provisional, true);
+  h.tick(306_000, 21);
+  assert.equal(h.frames.at(-1)?.bars.at(-1)?.close, 21);
+  context.mock.timers.tick(1_999);
+  assert.equal(h.requests.length, 2);
+  context.mock.timers.tick(1);
+  assert.deepEqual(h.requests.map(({ interval, repair }) => [interval, repair]), [
+    ["1min", undefined], ["5min", undefined], ["5min", true],
+  ]);
+  h.respond(2, true);
+  await Promise.resolve();
+  assert.equal(h.frames.at(-1)?.bars.find(bar => bar.startMs === h.t)?.provisional, false);
+  assert.equal(h.frames.at(-1)?.bars.at(-1)?.provisional, true);
+  h.feed.destroy();
 });
