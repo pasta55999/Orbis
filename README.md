@@ -2,7 +2,7 @@
 
 *A complete view of the market*
 
-Orbis is a framework-independent financial charting library built from scratch. This first milestone sets up the project and serves the demo page; chart rendering and data handling are not implemented yet.
+Orbis is a framework-independent financial charting library built from scratch. The demo page and candle store are in place. Chart rendering and the app's live relay are not implemented yet.
 
 ## Run locally
 
@@ -21,4 +21,8 @@ Open [http://localhost:5173](http://localhost:5173). To check TypeScript and bui
 2. Open the dev page and look for the Orbis heading and tagline.
 3. Once an event key is available, verify intraday OHLC at 1, 5, and 15 minutes and a successful WebSocket subscription with at least one price event for the same instrument and venue. Check permission to display the data separately.
 
-The Twelve Data preflight is pending. Keep `TWELVE_DATA_API_KEY` server-side when the relay is added. The relay and test scripts are reserved for later milestones; this scaffold does not display synthetic or live market data.
+The session preflight confirmed Twelve Data history at all three intervals and a live WebSocket price for BTC/USD on Binance. Display permission was not verified. Keep `TWELVE_DATA_API_KEY` server-side when the relay is added.
+
+## Candle store smoke check
+
+Run `npm test` for deterministic history validation, quote bucketing and REST reconciliation tests. The tests use synthetic data and do not require credentials. The demo page does not display market data yet.
