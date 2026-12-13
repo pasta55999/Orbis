@@ -39,7 +39,8 @@ Run `npm run dev`, then use the demo page to drag the plot, zoom with the wheel 
 - Switch among 1m, 5m and 15m. The same stream serves all intervals; only the history request changes. Inspect the upper strip for REST history and provisional quotes. In synthetic mode, hover over the amber band to inspect missing intervals.
 - Pan backwards, pin a candle, wait for the held count to increase, and click **Return to live**. The view should jump to the latest bars. Switching timeframes starts a fresh viewport.
 - If the stream disconnects, loaded history stays navigable. Orbis retries the connection (500 ms up to 15 seconds), then requests up to 32 overlapping REST candles per loaded timeframe. Returned closed candles can correct provisional bars; omitted slots remain gaps. A rate-limited repair is not retried on a timer.
-- While connected, a rollover queues a short delayed confirmation for the active timeframe, at most once a minute per browser. The relay shares in-flight history and caps real REST requests to four per rolling minute across clients. Missing and still-open rows are not confirmed; provider publication delays can leave bars provisional until a later overlap.
+- While connected, a rollover queues a short delayed confirmation for the active timeframe, at most once a minute per browser. The relay shares in-flight history and caps real REST requests to four per rolling minute across clients.
+- **Known limitation:** Live quote-built candles can stay provisional for a minute or more after close if Twelve Data hasn't published the official historical candle. A later overlap refresh confirms the candle once the closed row is returned. Missing or still-open rows are not marked confirmed.
 
 ## Recovery and cleanup smoke checks
 
