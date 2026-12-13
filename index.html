@@ -3,54 +3,109 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Orbis — A complete view of the market</title>
+    <title>Orbis — Market Intelligence</title>
   </head>
   <body>
-    <main class="shell">
-      <header class="brand">
-        <h1>Orbis</h1>
-        <p>A complete view of the market</p>
-      </header>
-      <section class="panel" aria-labelledby="instrument">
-        <header class="toolbar">
-          <div>
-            <p id="source" class="eyebrow" role="status">Connecting to relay · UTC</p>
-            <h2 id="instrument">BTC/USD</h2>
-          </div>
-          <div class="actions">
-            <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
-            <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
-          </div>
-        </header>
-        <div class="chart-controls">
-          <div class="actions" aria-label="Candle timeframe" role="group">
-            <button class="label-button" data-interval="1min" aria-pressed="true">1m</button>
-            <button class="label-button" data-interval="5min" aria-pressed="false">5m</button>
-            <button class="label-button" data-interval="15min" aria-pressed="false">15m</button>
-          </div>
-          <button id="catch-up" class="label-button" type="button" hidden>Return to live</button>
-          <span id="view-status" role="status">Following latest</span>
+    <header class="top">
+      <div class="wrap">
+        <h1><i></i>ORBIS</h1><span class="subtitle">Market Intelligence</span>
+        <span id="source" role="status">Awaiting relay</span>
+        <span id="connection" class="dot" role="status" data-tone="warn">Connecting</span>
+        <time id="clock"></time>
+      </div>
+    </header>
+    <main class="wrap">
+      <section class="market" aria-labelledby="instrument">
+        <div class="symbol">
+          <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="16" fill="#f79922"/><path fill="white" d="M23 14c.4-2.7-1.7-4.1-4.6-5l.9-3.5-2.1-.5-.8 3.4-1.7-.4.9-3.4-2.1-.5-.9 3.5-4.1-1-.6 2.2 1.6.4c.9.2 1 .7 1 1.2L8 20c-.1.4-.4.7-1 .5l-1.6-.4-1 2.4 4.2 1-.9 3.5 2.1.5.9-3.4 1.7.4-.9 3.4 2.1.5.9-3.5c3.7.7 6.5.4 7.7-2.9.9-2.7 0-4.3-2-5.3 1.5-.3 2.5-1 2.8-2.7zm-5 6.8c-.7 2.7-5.2 1.3-6.7.9l1.2-4.8c1.5.4 6.2 1.1 5.5 3.9zm.8-7.3c-.6 2.5-4.4 1.2-5.6.9l1.1-4.3c1.2.3 5.1.9 4.5 3.4z"/></svg>
+          <div><h2 id="instrument">BTC/USD</h2><span>Bitcoin / US Dollar</span></div>
         </div>
-        <p id="history-error" role="status" hidden></p>
-        <p id="inspection" class="inspection" aria-live="polite">Point at or select a candle to inspect it.</p>
-        <div class="receipt-actions">
-          <button id="copy-receipt" class="label-button" type="button" disabled>Copy Candle Receipt</button>
-          <span id="receipt-status" role="status"></span>
+        <div class="quote">
+          <strong id="price">—</strong>
+          <div><b id="change">—</b> <span id="basis"></span></div>
         </div>
-        <textarea id="receipt-fallback" aria-label="Candle receipt JSON" readonly hidden></textarea>
-        <div id="chart" class="plot"></div>
-        <ul class="legend" aria-label="Candle provenance and gaps">
-          <li>REST history</li><li class="open-rest">Open REST candle</li>
-          <li class="quote">Provisional · includes quotes</li><li class="gap">Missing interval</li><li class="repaired">Reconciled</li>
-        </ul>
-        <section id="lifecycle" class="lifecycle" aria-labelledby="lifecycle-heading" hidden>
-          <h3 id="lifecycle-heading">Observed in this session</h3>
-          <p id="lifecycle-note"></p>
-          <ol id="lifecycle-track" class="lifecycle-track" aria-label="Observed candle states" hidden></ol>
-          <dl id="lifecycle-values" class="lifecycle-values" hidden></dl>
-        </section>
+        <svg class="spark" viewBox="0 0 180 44" preserveAspectRatio="none" role="img" aria-label="Recent closes, breaks at missing intervals">
+          <defs><linearGradient id="fade" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".24"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
+          <path id="area" fill="url(#fade)"/><path id="line" fill="none" stroke="currentColor" stroke-width="1.6"/>
+        </svg>
+        <dl class="stats">
+          <div><dt>Loaded high</dt><dd id="high">—</dd></div>
+          <div><dt>Loaded low</dt><dd id="low">—</dd></div>
+          <div><dt>Candles</dt><dd id="count">—</dd></div>
+        </dl>
       </section>
-      <p class="hint">Drag to pan · Scroll or use + / − to zoom · Click or use arrow keys to inspect · Times in UTC</p>
+      <p id="history-error" role="status" hidden></p>
+      <div class="dashboard">
+        <section class="panel chart">
+          <header>
+            <h2><svg viewBox="0 0 24 24"><path d="M6 3v4m0 9v4m6-18v3m0 7v5m6-11v4m0 7v5M4 7h4v9H4zM10 5h4v7h-4zM16 10h4v7h-4z"/></svg>Price chart</h2>
+            <div class="frames" aria-label="Candle timeframe" role="group">
+              <button data-interval="1min" aria-pressed="true">1m</button>
+              <button data-interval="5min" aria-pressed="false">5m</button>
+              <button data-interval="15min" aria-pressed="false">15m</button>
+            </div>
+            <div class="follow">
+              <span id="view-status" role="status">Following latest</span>
+              <button id="catch-up" hidden>Return to live</button>
+            </div>
+            <div class="tools">
+              <button id="zoom-out" aria-label="Zoom out">−</button>
+              <button id="zoom-in" aria-label="Zoom in">+</button>
+              <button id="expand" aria-label="Expand chart" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button>
+            </div>
+          </header>
+          <div id="chart" class="plot"></div>
+          <footer>
+            <ul class="legend" aria-label="Candle provenance and gaps">
+              <li>History</li><li class="pending">Provisional</li><li class="gap">Gap</li><li class="fixed">Reconciled</li>
+            </ul>
+            <span class="hint">Drag to hold · Scroll to zoom · Click to pin</span>
+          </footer>
+        </section>
+        <section class="panel intel">
+          <header>
+            <h2><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6q0 7 8 11 8-4 8-11V5zM8 12l3 3 5-6"/></svg>Candle intelligence</h2>
+            <span id="focus"></span>
+          </header>
+          <p id="candle-announcement" aria-live="polite" aria-atomic="true"></p>
+          <div id="inspection">
+            <div class="state"><strong id="stage">Awaiting data</strong><span id="stamp"></span></div>
+            <p id="note"></p>
+            <dl class="ohlc">
+              <div><dt>Open</dt><dd id="open">—</dd></div>
+              <div><dt>High</dt><dd id="bar-high">—</dd></div>
+              <div><dt>Low</dt><dd id="bar-low">—</dd></div>
+              <div><dt>Close</dt><dd id="close">—</dd></div>
+            </dl>
+          </div>
+          <section id="lifecycle" aria-labelledby="lifecycle-heading" hidden>
+            <h3 id="lifecycle-heading">Observed in this session</h3>
+            <p id="lifecycle-note"></p>
+            <ol id="lifecycle-track" aria-label="Observed candle states" hidden></ol>
+            <dl id="lifecycle-values" hidden></dl>
+          </section>
+          <button id="copy-receipt" disabled><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M5 16H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>Copy Candle Receipt</button>
+          <p id="receipt-status" role="status"></p>
+          <textarea id="receipt-fallback" aria-label="Candle receipt JSON" readonly hidden></textarea>
+        </section>
+        <section class="panel health">
+          <header>
+            <h2><svg viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>Data health</h2>
+            <span id="health-summary"></span>
+          </header>
+          <div id="timeline" role="img"></div>
+          <div class="axis"><span id="from"></span><span id="span"></span><span id="to"></span></div>
+          <ol id="milestones" aria-label="Recent feed and data events in observation order"></ol>
+        </section>
+        <section class="panel stream">
+          <header>
+            <h2><svg viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7"/></svg>Live event stream</h2>
+            <button id="pause" aria-label="Pause event list" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M8 5v14m8-14v14"/></svg></button>
+          </header>
+          <ol id="log" tabindex="0" aria-label="Events by arrival, newest first. Times in UTC."></ol>
+        </section>
+      </div>
+      <footer class="foot"><span>Drag to hold · Scroll to zoom · Click or use arrow keys to pin</span><span>All times UTC</span></footer>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>

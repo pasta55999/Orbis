@@ -12,7 +12,10 @@ function harness() {
   let drop!: () => void;
   const errors: (string | null)[] = [];
   const statuses: string[] = [];
+  const events: string[] = [];
   const feed = createFeed({
+    onTick(tick, result) { events.push(`${tick.price} ${result}`); },
+    onHistory(interval, updated, repair) { events.push(`${interval} ${updated} ${repair ? "repair" : "history"}`); },
     onData(interval, bars) { frames.push({ interval, bars: [...bars] }); },
     onStatus(_mode, status) { statuses.push(status); },
     onHistoryError(error) { errors.push(error); },
@@ -38,10 +41,27 @@ function harness() {
         : [{ datetime: "2025-01-01 07:45:00", open: 5, high: 7, low: 4, close: 6 }],
     });
   };
-  return { feed, requests, frames, tick, respond, errors, statuses, drop: () => drop(),
+  return { feed, requests, frames, tick, respond, errors, statuses, events, drop: () => drop(),
     subscribed: (mode: HistorySnapshot["mode"] = "synthetic") => emit({ type: "status", mode, status: "subscribed" }),
     subscriptions: () => subscriptions, closed: () => closed, t };
 }
+
+test("terminal reports each socket tick once, not once per store or buffer replay", async () => {
+  const h = harness();
+  const first = h.feed.setInterval("1min");
+  h.tick(1_000, 12);
+  h.respond(0);
+  await first;
+  const next = h.feed.setInterval("5min");
+  h.respond(1);
+  await next;
+  h.tick(2_000, 14);
+  h.tick(2_000, 14);
+  assert.deepEqual(h.events, ["12 buffered", "1min 1 history", "5min 1 history", "14 updated", "14 duplicate"]);
+  h.feed.destroy();
+  h.tick(3_000, 16);
+  assert.equal(h.events.length, 5);
+});
 
 test("a single subscription serves native timeframes; rapid switches discard late history and replay in-flight ticks", async () => {
   const h = harness();
