@@ -69,3 +69,20 @@ button:focus-visible, canvas:focus-visible { outline: 2px solid #83ecd0; outline
 .legend .quote::before { background: #8ab7ff; }
 .legend .gap::before { background: #ffc478; }
 .legend .repaired::before { background: #b8a3ff; }
+
+.lifecycle {
+  border-top: 1px solid #293b4d;
+  margin-top: 14px;
+  padding-top: 12px;
+  font-size: 13px;
+}
+.lifecycle h3 { margin: 0 0 6px; font-size: 15px; }
+.lifecycle p { color: #a5b8cb; }
+.lifecycle-track, .lifecycle-values { margin: 8px 0 0; }
+.lifecycle-track:not([hidden]) { display: flex; flex-wrap: wrap; gap: 6px 16px; padding-left: 0; list-style: none; }
+.lifecycle-track li { border: 1px solid #344c63; border-radius: 6px; padding: 4px 8px; color: #d4e2ef; }
+.lifecycle-values:not([hidden]) { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 6px; }
+.lifecycle-values div { background: #192a3b; border-radius: 6px; padding: 6px 8px; }
+.lifecycle-values dt { text-transform: capitalize; color: #a5b8cb; }
+.lifecycle-values dd { margin: 3px 0 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.lifecycle-changed { color: #83ecd0; font-weight: 700; }

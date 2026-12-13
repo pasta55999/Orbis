@@ -1,8 +1,9 @@
 /// <reference types="vite/client" />
 import "./style.css";
-import { createChart } from "./chart.ts";
+import { createChart, type Inspection } from "./chart.ts";
 import type { Candle, FeedMode, Interval } from "./contracts.ts";
 import { createFeed } from "./feed.ts";
+import { createLifecycleRecorder } from "./lifecycle.ts";
 import { candleReceipt, copyCandleReceipt } from "./receipt.ts";
 
 const events = new AbortController();
@@ -13,6 +14,11 @@ const viewStatus = document.querySelector<HTMLElement>("#view-status")!;
 const catchUp = document.querySelector<HTMLButtonElement>("#catch-up")!;
 const historyError = document.querySelector<HTMLElement>("#history-error")!;
 const inspector = document.querySelector<HTMLElement>("#inspection")!;
+const lifecycle = createLifecycleRecorder();
+const lifecyclePanel = document.querySelector<HTMLElement>("#lifecycle")!;
+const lifecycleNote = document.querySelector<HTMLElement>("#lifecycle-note")!;
+const lifecycleTrack = document.querySelector<HTMLOListElement>("#lifecycle-track")!;
+const lifecycleValues = document.querySelector<HTMLDListElement>("#lifecycle-values")!;
 const copyReceipt = document.querySelector<HTMLButtonElement>("#copy-receipt")!;
 const receiptStatus = document.querySelector<HTMLElement>("#receipt-status")!;
 const receiptFallback = document.querySelector<HTMLTextAreaElement>("#receipt-fallback")!;
@@ -35,14 +41,52 @@ function updateReceipt(bar: Candle | null) {
   receiptFallback.hidden = true;
 }
 
+function updateLifecycle(selection: Inspection | null) {
+  lifecyclePanel.hidden = !selection?.pinned;
+  if (!selection?.pinned) return;
+  const bar = selection.candle;
+  const observed = bar ? lifecycle.inspect(bar.interval, bar.startMs) : undefined;
+  const loadedOfficial = observed?.firstWasOfficial && observed.stages.length === 1 && !observed.shortened;
+  lifecycleNote.textContent = !bar ? "No candle received for this interval"
+    : loadedOfficial ? "Official on load — no earlier state observed"
+      : observed?.shortened ? "Showing recent observations only"
+        : "";
+  lifecycleNote.hidden = !lifecycleNote.textContent;
+  lifecycleTrack.hidden = !observed;
+  if (observed) {
+    lifecycleTrack.replaceChildren(...observed.stages.map(stage => {
+      const item = document.createElement("li");
+      item.textContent = stage;
+      return item;
+    }));
+  }
+  const comparison = observed?.comparison;
+  lifecycleValues.hidden = !comparison;
+  if (comparison) {
+    lifecycleValues.replaceChildren(...(["open", "high", "low", "close"] as const).map(field => {
+      const { before, after } = comparison;
+      const row = document.createElement("div");
+      const label = document.createElement("dt");
+      const value = document.createElement("dd");
+      label.textContent = field;
+      value.textContent = `${before[field]} → ${after[field]}`;
+      if (before[field] !== after[field]) value.className = "lifecycle-changed";
+      row.append(label, value);
+      return row;
+    }));
+  }
+}
+
 function switchChart(interval: Interval) {
   chart?.destroy();
   updateReceipt(null);
+  updateLifecycle(null);
   inspector.textContent = inspectPrompt;
   chart = createChart(container, interval);
   chart.onInspect(selection => {
     const bar = selection?.candle;
     updateReceipt(selection?.pinned ? bar ?? null : null);
+    updateLifecycle(selection);
     if (!bar) {
       inspector.textContent = selection ? `${time(selection.timeMs)} · Missing interval (no candle)` : inspectPrompt;
       return;
@@ -61,9 +105,14 @@ function switchChart(interval: Interval) {
 
 function startFeed(onSubscribed?: () => void) {
   return createFeed({
-    onData(_interval, bars) { chart.setData(bars); },
+    onData(interval, bars) {
+      lifecycle.observe(interval, bars);
+      chart.setData(bars);
+    },
     onStatus(mode, status) {
+      lifecycle.setSource(mode);
       if (feedMode !== mode) {
+        updateLifecycle(null);
         feedMode = mode;
         updateReceipt(null);
       }
@@ -112,6 +161,7 @@ window.addEventListener("pagehide", event => {
   if (event.persisted) return;
   feed?.destroy();
   chart?.destroy();
+  lifecycle.reset();
   events.abort();
 }, { signal });
 
@@ -133,6 +183,7 @@ async function start() {
         signal.removeEventListener("abort", finish);
         feed.destroy();
         chart.destroy();
+        lifecycle.reset();
       }
     }
     if (signal.aborted) return;
