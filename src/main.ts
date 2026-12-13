@@ -1,6 +1,8 @@
 /// <reference types="vite/client" />
 import "./style.css";
 import { createChart, type Inspection } from "./chart.ts";
+import { createDashboard, displayCandle } from "./dashboard.ts";
+import { marketSnapshot } from "./market.ts";
 import type { Candle, FeedMode, Interval } from "./contracts.ts";
 import { createFeed } from "./feed.ts";
 import { createLifecycleRecorder } from "./lifecycle.ts";
@@ -9,11 +11,10 @@ import { candleReceipt, copyCandleReceipt } from "./receipt.ts";
 const events = new AbortController();
 const { signal } = events;
 const container = document.querySelector<HTMLElement>("#chart")!;
-const source = document.querySelector<HTMLElement>("#source")!;
+const dashboard = createDashboard(signal);
 const viewStatus = document.querySelector<HTMLElement>("#view-status")!;
 const catchUp = document.querySelector<HTMLButtonElement>("#catch-up")!;
 const historyError = document.querySelector<HTMLElement>("#history-error")!;
-const inspector = document.querySelector<HTMLElement>("#inspection")!;
 const lifecycle = createLifecycleRecorder();
 const lifecyclePanel = document.querySelector<HTMLElement>("#lifecycle")!;
 const lifecycleNote = document.querySelector<HTMLElement>("#lifecycle-note")!;
@@ -24,19 +25,25 @@ const receiptStatus = document.querySelector<HTMLElement>("#receipt-status")!;
 const receiptFallback = document.querySelector<HTMLTextAreaElement>("#receipt-fallback")!;
 const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2, minimumFractionDigits: 2 });
 const time = (ms: number) => new Date(ms).toISOString().slice(11, 16) + " UTC";
-const inspectPrompt = "Point at or select a candle to inspect it.";
 const intervalButtons = document.querySelectorAll<HTMLButtonElement>("[data-interval]");
 let chart: ReturnType<typeof createChart>;
 let receiptCandle: Candle | null = null;
 let feedMode: FeedMode | undefined;
 let copyVersion = 0;
+let latest: Candle | undefined;
+let inspecting = false;
+let historyChanged = false;
+let lastLength = 0;
+let lastGaps = 0;
+let reconciled = new Set<Candle>();
 
 function updateReceipt(bar: Candle | null) {
   const authorized = feedMode === "synthetic" && bar?.instrument.provider === "Synthetic";
   receiptCandle = authorized ? bar : null;
   copyReceipt.disabled = !receiptCandle;
   copyVersion++;
-  receiptStatus.textContent = "";
+  receiptStatus.textContent = feedMode === "live" ? "Receipts are available in synthetic replay only."
+    : authorized ? "" : "Pin a candle to copy its receipt.";
   receiptFallback.value = "";
   receiptFallback.hidden = true;
 }
@@ -83,49 +90,89 @@ function updateLifecycle(selection: Inspection | null) {
 
 function switchChart(interval: Interval) {
   chart?.destroy();
+  latest = undefined;
+  inspecting = false;
+  lastLength = lastGaps = 0;
+  reconciled.clear();
+  historyChanged = false;
   updateReceipt(null);
   updateLifecycle(null);
-  inspector.textContent = inspectPrompt;
+  displayCandle(null);
   chart = createChart(container, interval);
   chart.onInspect(selection => {
     const bar = selection?.candle;
     updateReceipt(selection?.pinned ? bar ?? null : null);
     updateLifecycle(selection);
-    if (!bar) {
-      inspector.textContent = selection ? `${time(selection.timeMs)} · Missing interval (no candle)` : inspectPrompt;
-      return;
-    }
-    const provenance = bar.reconciled ? (bar.valuesChanged ? "Reconciled · Values corrected" : "Reconciled · Values unchanged")
-      : bar.origin === "provider+quote" ? "Provisional REST + quotes"
-        : bar.origin === "quote" ? "Provisional quotes" : bar.provisional ? "Open REST candle" : "REST history";
-    inspector.textContent = `${time(bar.startMs)} · ${provenance} · O ${number.format(bar.open)} · H ${number.format(bar.high)} · L ${number.format(bar.low)} · C ${number.format(bar.close)}`;
+    inspecting = !!selection;
+    displayCandle(selection, latest);
   });
   chart.onViewChange(({ held, newBars }) => {
+    if (catchUp.hidden === held) dashboard.event(held ? "View held" : "Following", interval);
     catchUp.hidden = !held;
     const label = held ? `Held · ${newBars} new ${newBars === 1 ? "bar" : "bars"}` : "Following latest";
     if (viewStatus.textContent !== label) viewStatus.textContent = label;
   });
 }
 
+function setSource(mode: FeedMode) {
+  if (feedMode === mode) return;
+  lifecycle.setSource(mode);
+  dashboard.source(mode, feedMode !== undefined);
+  if (feedMode !== undefined) {
+    updateLifecycle(null);
+    latest = undefined;
+    reconciled.clear();
+    lastGaps = lastLength = 0;
+  }
+  feedMode = mode;
+  updateReceipt(null);
+}
+
 function startFeed(onSubscribed?: () => void) {
   return createFeed({
+    onTick(tick, result) {
+      const label = result === "updated" ? "Price update" : `Tick · ${result}`;
+      dashboard.event(label, `$${number.format(tick.price)}`, result === "updated" ? "good" : "warn", false, tick.timeMs);
+    },
+    onHistory(interval, updated, repair, mode) {
+      setSource(mode);
+      historyChanged = updated > 0;
+      dashboard.event(repair ? "History check" : "History loaded", `${updated} ${interval} ${updated === 1 ? "bar" : "bars"}`, "info");
+    },
     onData(interval, bars) {
+      const next = bars.at(-1);
+      if (!next || !latest || historyChanged || bars.length !== lastLength || next.startMs !== latest.startMs) {
+        const gaps = marketSnapshot(bars)?.gaps ?? 0;
+        if (gaps > lastGaps) dashboard.event("Gap detected", `${gaps} missing`, "warn", true);
+        lastGaps = gaps;
+        lastLength = bars.length;
+        if (historyChanged || !latest || !next) {
+          const fixed = bars.filter(bar => bar.reconciled);
+          if (historyChanged && latest) {
+            for (const bar of fixed) {
+              if (!reconciled.has(bar)) dashboard.event("Reconciled", time(bar.startMs), "good", true);
+            }
+          }
+          reconciled = new Set(fixed);
+        }
+        if (latest && next && next.startMs > latest.startMs) {
+          dashboard.event(next.provisional ? "Provisional" : "Official", time(next.startMs), next.provisional ? "warn" : "good");
+        }
+      }
+      historyChanged = false;
+      latest = next;
       lifecycle.observe(interval, bars);
       chart.setData(bars);
+      dashboard.data(bars);
+      if (!inspecting) displayCandle(null, latest);
     },
     onStatus(mode, status) {
-      lifecycle.setSource(mode);
-      if (feedMode !== mode) {
-        updateLifecycle(null);
-        feedMode = mode;
-        updateReceipt(null);
-      }
-      const label = mode === "synthetic" ? "Synthetic replay" : "Twelve Data · Binance";
-      const connection = status === "subscribed" ? (mode === "live" ? "Live" : "Playing") : status === "offline" ? "Offline" : "Connecting";
-      source.textContent = `${label} · ${connection} · UTC`;
+      setSource(mode);
+      dashboard.status(mode, status);
       if (status === "subscribed") onSubscribed?.();
     },
     onHistoryError(error) {
+      if (error) dashboard.event("History error", error, "error", true);
       historyError.hidden = !error;
       historyError.textContent = error ?? "";
     },
@@ -137,6 +184,7 @@ let feed: ReturnType<typeof startFeed>;
 function selectInterval(interval: Interval) {
   for (const button of intervalButtons) button.setAttribute("aria-pressed", String(button.dataset.interval === interval));
   switchChart(interval);
+  dashboard.event("Timeframe", interval);
   void feed.setInterval(interval);
 }
 

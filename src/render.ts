@@ -28,10 +28,13 @@ export function paintChart(ctx: CanvasRenderingContext2D, frame: Frame): void {
   ctx.clearRect(0, 0, width, height);
   ctx.font = "12px system-ui, sans-serif";
   ctx.lineWidth = 1;
-  ctx.strokeStyle = "#20303f";
-  ctx.fillStyle = "#9eafc0";
+  ctx.strokeStyle = "#1a262f";
+  ctx.fillStyle = "#93a5b6";
   ctx.textBaseline = "middle";
   ctx.textAlign = "left";
+  const latest = candles.at(-1);
+  const marker = price && latest && end === candles.length && latest.startMs >= time.from
+    ? project(latest.close, price, y) : null;
   if (price) {
     const priceStep = (price.to - price.from) / 5;
     const digits = Math.max(2, Math.min(8, Math.ceil(-Math.log10(priceStep))));
@@ -40,7 +43,7 @@ export function paintChart(ctx: CanvasRenderingContext2D, frame: Frame): void {
       const value = price.from + priceStep * i;
       const at = project(value, price, y);
       line(ctx, x.from, at, x.to, at);
-      ctx.fillText(axisPrice.format(value), x.to + 8, at, width - x.to - 9);
+      if (marker === null || Math.abs(marker - at) > 17) ctx.fillText(axisPrice.format(value), x.to + 8, at, width - x.to - 9);
     }
   } else {
     ctx.textAlign = "center";
@@ -53,7 +56,7 @@ export function paintChart(ctx: CanvasRenderingContext2D, frame: Frame): void {
   const step = timeSteps.find(value => value >= spacing) ?? Math.ceil(spacing / 86_400_000) * 86_400_000;
   for (let t = Math.ceil(time.from / step) * step; t < time.to; t += step) {
     const at = project(t, time, x);
-    line(ctx, at, y.from, at, y.from + 4);
+    line(ctx, at, y.to, at, y.from + 4);
     ctx.fillText(axisTime.format(t), Math.max(x.from + 17, Math.min(x.to - 17, at)), y.from + 15);
   }
   ctx.save();
@@ -68,9 +71,9 @@ export function paintChart(ctx: CanvasRenderingContext2D, frame: Frame): void {
     if (gapEnd <= gapStart) continue;
     const left = project(gapStart, time, x);
     const right = project(gapEnd, time, x);
-    ctx.fillStyle = "#ffc47826";
+    ctx.fillStyle = "#ffb44e18";
     ctx.fillRect(left, y.to, right - left, y.from - y.to);
-    ctx.fillStyle = "#ffc478";
+    ctx.fillStyle = "#ed9050";
     ctx.fillRect(left, y.to, right - left, 3);
   }
   const body = Math.max(1, Math.min(18, (x.to - x.from) * duration / (time.to - time.from) * 0.66));
@@ -82,11 +85,25 @@ export function paintChart(ctx: CanvasRenderingContext2D, frame: Frame): void {
     ctx.fillStyle = ctx.strokeStyle = bar.close >= bar.open ? "#42d9ac" : "#ff7888";
     line(ctx, cx, project(bar.high, price, y), cx, project(bar.low, price, y));
     ctx.fillRect(cx - body / 2, Math.min(open, close), body, Math.max(1, Math.abs(close - open)));
-    ctx.fillStyle = bar.reconciled ? "#b8a3ff" : bar.origin !== "provider" ? "#8ab7ff" : bar.provisional ? "#e6edf5" : "#4f6983";
+    ctx.fillStyle = bar.reconciled ? "#28ebaa" : bar.provisional ? "#ffbd56" : "#415263";
     const slot = body / 0.66;
     ctx.fillRect(cx - slot * 0.43, y.to, slot * 0.86, 3);
   }
   ctx.restore();
+  if (marker !== null && latest) {
+    const at = marker;
+    const color = latest.provisional ? "#ffbd56" : "#28ebaa";
+    ctx.save();
+    ctx.strokeStyle = color + "85";
+    ctx.setLineDash([4, 4]);
+    line(ctx, x.from, at, x.to, at);
+    ctx.fillStyle = color;
+    ctx.fillRect(x.to, at - 10, width - x.to, 20);
+    ctx.fillStyle = "#071210";
+    ctx.font = "600 12px system-ui, sans-serif";
+    ctx.fillText(latest.close.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }), x.to + 39, at, 72);
+    ctx.restore();
+  }
 }
 
 export function paintCrosshair(ctx: CanvasRenderingContext2D, frame: Frame, point: { x: number; y: number } | null): void {

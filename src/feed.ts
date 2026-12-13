@@ -3,6 +3,8 @@ import { intervalMs } from "./contracts.ts";
 import type { Candle, FeedMode, HistorySnapshot, Interval, PriceTick, StreamEvent, StreamStatus } from "./contracts.ts";
 
 interface FeedCallbacks {
+  onTick?(tick: PriceTick, result: ReturnType<CandleStore["applyTick"]> | "buffered"): void;
+  onHistory?(interval: Interval, updated: number, repair: boolean, mode: FeedMode): void;
   onData(interval: Interval, candles: readonly Candle[]): void;
   onStatus(mode: FeedMode, status: StreamStatus): void;
   onHistoryError(error: string | null): void;
@@ -70,6 +72,7 @@ export function createFeed(callbacks: FeedCallbacks, transport: Transport = brow
       }
       const result = store.applyHistory(data.rows, data.asOfMs, closedOnly);
       if (active === interval) {
+        callbacks.onHistory?.(interval, result.updated, true, data.mode);
         callbacks.onHistoryError(null);
         if (result.updated) callbacks.onData(interval, store.bars);
       }
@@ -104,12 +107,12 @@ export function createFeed(callbacks: FeedCallbacks, transport: Transport = brow
 
   function applyTick(store: CandleStore, tick: PriceTick) {
     const previous = store.bars.at(-1);
-    const updated = store.applyTick(tick) === "updated";
-    if (updated && subscribed && store.interval === active && previous?.provisional &&
+    const result = store.applyTick(tick);
+    if (result === "updated" && subscribed && store.interval === active && previous?.provisional &&
         tick.timeMs >= previous.startMs + intervalMs[store.interval]) {
       scheduleConfirmation(store.interval, store);
     }
-    return updated;
+    return result;
   }
 
   function connect() {
@@ -144,9 +147,12 @@ export function createFeed(callbacks: FeedCallbacks, transport: Transport = brow
       }
       buffered.push(event.tick);
       if (buffered.length > bufferLimit) buffered.splice(0, 1024);
+      if (!stores.has(active)) callbacks.onTick?.(event.tick, "buffered");
       for (const [interval, store] of stores) {
-        if (applyTick(store, event.tick) && interval === active) {
-          callbacks.onData(active, store.bars);
+        const result = applyTick(store, event.tick);
+        if (interval === active) {
+          callbacks.onTick?.(event.tick, result);
+          if (result === "updated") callbacks.onData(active, store.bars);
         }
       }
     }, () => {
@@ -196,6 +202,7 @@ export function createFeed(callbacks: FeedCallbacks, transport: Transport = brow
       const store = new CandleStore(data.instrument, interval);
       store.applyHistory(data.rows, data.asOfMs);
       if (!store.bars.length) throw new Error("History contained no usable candles");
+      callbacks.onHistory?.(interval, store.bars.length, false, data.mode);
       for (const tick of buffered) applyTick(store, tick);
       stores.set(interval, store);
       callbacks.onData(active, store.bars);
