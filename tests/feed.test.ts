@@ -4,36 +4,43 @@ import { createFeed } from "../src/feed.ts";
 import type { Candle, HistorySnapshot, Interval, StreamEvent } from "../src/contracts.ts";
 
 function harness() {
-  const requests: { interval: Interval; signal: AbortSignal; resolve: (history: HistorySnapshot) => void }[] = [];
+  const requests: { interval: Interval; signal: AbortSignal; repair?: boolean; resolve: (history: HistorySnapshot) => void; reject: (error: Error) => void }[] = [];
   const frames: { interval: Interval; bars: Candle[] }[] = [];
   let subscriptions = 0;
   let closed = 0;
   let emit!: (event: StreamEvent) => void;
+  let drop!: () => void;
+  const errors: (string | null)[] = [];
+  const statuses: string[] = [];
   const feed = createFeed({
     onData(interval, bars) { frames.push({ interval, bars: [...bars] }); },
-    onStatus() {},
-    onHistoryError(error) { assert.equal(error, null); },
+    onStatus(_mode, status) { statuses.push(status); },
+    onHistoryError(error) { errors.push(error); },
   }, {
-    fetchHistory(interval, signal) {
-      return new Promise(resolve => requests.push({ interval, signal, resolve }));
+    fetchHistory(interval, signal, repair) {
+      return new Promise((resolve, reject) => requests.push({ interval, signal, repair, resolve, reject }));
     },
-    subscribe(receive) {
+    subscribe(receive, onClose) {
       subscriptions++;
       emit = receive;
+      drop = onClose;
       return () => { closed++; };
     },
   });
   const t = Date.UTC(2025, 0, 1, 8);
   const tick = (offset: number, price: number) => emit({ type: "tick", tick: { timeMs: t + offset, price } });
-  const respond = (index: number) => {
+  const respond = (index: number, correction = false) => {
     const { interval, resolve } = requests[index];
     resolve({
       mode: "synthetic", instrument: { provider: "Fixture", symbol: "BTC/USD", venue: "Example" },
-      interval, asOfMs: t + 30_000,
-      rows: [{ datetime: "2025-01-01 07:45:00", open: 5, high: 7, low: 4, close: 6 }],
+      interval, asOfMs: t + (correction ? 300_000 : 30_000),
+      rows: correction ? [{ datetime: "2025-01-01 08:00:00", open: 10, high: 30, low: 9, close: 15 }]
+        : [{ datetime: "2025-01-01 07:45:00", open: 5, high: 7, low: 4, close: 6 }],
     });
   };
-  return { feed, requests, frames, tick, respond, subscriptions: () => subscriptions, closed: () => closed, t };
+  return { feed, requests, frames, tick, respond, errors, statuses, drop: () => drop(),
+    subscribed: () => emit({ type: "status", mode: "synthetic", status: "subscribed" }),
+    subscriptions: () => subscriptions, closed: () => closed, t };
 }
 
 test("a single subscription serves native timeframes; rapid switches discard late history and replay in-flight ticks", async () => {
@@ -60,6 +67,68 @@ test("a single subscription serves native timeframes; rapid switches discard lat
   assert.equal(h.requests.length, 3);
   assert.equal(h.subscriptions(), 1);
   h.feed.destroy();
+});
+
+test("reconnect backs off, repairs after subscription, and ignores omitted buckets and late ticks", async context => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const h = harness();
+  const initial = h.feed.setInterval("1min");
+  h.respond(0);
+  await initial;
+  h.subscribed();
+  h.tick(30_000, 10);
+  h.drop();
+  assert.equal(h.statuses.at(-1), "offline");
+  context.mock.timers.tick(499);
+  assert.equal(h.subscriptions(), 1);
+  context.mock.timers.tick(1);
+  assert.equal(h.subscriptions(), 2);
+  h.drop();
+  context.mock.timers.tick(999);
+  assert.equal(h.subscriptions(), 2);
+  context.mock.timers.tick(1);
+  assert.equal(h.subscriptions(), 3);
+  assert.equal(h.requests.length, 1);
+  h.subscribed();
+  assert.deepEqual(h.statuses.slice(-3), ["offline", "connecting", "subscribed"]);
+  assert.equal(h.requests[1].repair, true);
+  h.tick(125_000, 20);
+  h.respond(1, true);
+  await Promise.resolve();
+  h.tick(45_000, 99);
+  const bars = h.frames.at(-1)!.bars;
+  assert.equal(bars.find(b => b.startMs === h.t)?.high, 30);
+  assert.equal(bars.find(b => b.startMs === h.t)?.valuesChanged, true);
+  assert.equal(bars.some(b => b.startMs === h.t + 60_000), false);
+  assert.equal(bars.at(-1)?.close, 20);
+  h.feed.destroy();
+});
+
+test("429 repair does not loop; destroy aborts delayed repair and clears a pending reconnect", async context => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const h = harness();
+  const initial = h.feed.setInterval("1min");
+  h.respond(0);
+  await initial;
+  h.drop();
+  context.mock.timers.tick(500);
+  h.subscribed();
+  h.requests[1].reject(new Error("History rate limit reached"));
+  await Promise.resolve();
+  context.mock.timers.tick(60_000);
+  assert.equal(h.errors.at(-1), "History rate limit reached");
+  assert.equal(h.requests.length, 2);
+  h.drop();
+  context.mock.timers.tick(500);
+  h.subscribed();
+  h.drop();
+  assert.equal(h.requests[2].signal.aborted, true);
+  h.feed.destroy();
+  h.respond(2, true);
+  context.mock.timers.tick(60_000);
+  await Promise.resolve();
+  assert.equal(h.subscriptions(), 3);
+  assert.equal(h.frames.at(-1)?.bars.length, 1);
 });
 
 test("destroy closes the stream once and ignores pending history and late ticks", async () => {

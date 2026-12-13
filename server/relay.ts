@@ -6,18 +6,21 @@ import { intervalMs } from "../src/contracts.ts";
 import type { FeedMode, HistorySnapshot, Interval, StreamEvent, StreamStatus } from "../src/contracts.ts";
 
 const key = process.env.TWELVE_DATA_API_KEY;
+const port = Number(process.env.ORBIS_RELAY_PORT ?? 8787);
 const mode: FeedMode = key ? "live" : "synthetic";
 const instrument = { provider: key ? "Twelve Data" : "Synthetic", symbol: "BTC/USD", venue: key ? "Binance" : "Example" };
 const allowedOrigins = new Set([5173, 4173].flatMap(port => ["localhost", "127.0.0.1"].map(host => `http://${host}:${port}`)));
 const clients = new WebSocketServer({ noServer: true });
 const ttl = 60_000;
-const cache = new Map<Interval, { until: number; value: Promise<HistorySnapshot> }>();
+const cache = new Map<string, { until: number; value: Promise<HistorySnapshot> }>();
+const repairBars = 32;
 const fixtureStart = Date.UTC(2025, 0, 1, 8);
 const fixtureEdge = fixtureStart + 192 * intervalMs["1min"];
 let fixtureElapsed = 0;
 let fixtureTimer: ReturnType<typeof setInterval> | undefined;
-let upstream: globalThis.WebSocket | undefined;
+let upstream: WebSocket | undefined;
 let heartbeat: ReturnType<typeof setInterval> | undefined;
+let subscribeTimeout: ReturnType<typeof setTimeout> | undefined;
 let status: StreamStatus = "connecting";
 
 class HistoryError extends Error {
@@ -33,11 +36,12 @@ function send(response: ServerResponse, statusCode: number, body: unknown) {
   response.end(JSON.stringify(body));
 }
 
-function fixtureHistory(interval: Interval): HistorySnapshot {
+function fixtureHistory(interval: Interval, repair: boolean, smoke: boolean): HistorySnapshot {
   const duration = intervalMs[interval];
-  const asOfMs = fixtureEdge + fixtureElapsed;
+  const asOfMs = fixtureEdge + Math.max(fixtureElapsed, smoke && repair ? intervalMs["1min"] : 0);
   const end = Math.floor(fixtureEdge / duration) * duration;
   let previous = 96_350;
+  const gapStart = smoke ? 165 : 155;
   const rows = Array.from({ length: 192 }, (_, i) => {
     const open = previous;
     const close = open + 2 + 8 * Math.sin(i / 15) + 18 * Math.sin(i * 1.7) + 11 * Math.cos(i * 2.3);
@@ -46,14 +50,21 @@ function fixtureHistory(interval: Interval): HistorySnapshot {
       datetime: new Date(end - (192 - i) * duration).toISOString().slice(0, 19),
       open, close, high: Math.max(open, close) + 13, low: Math.min(open, close) - 13,
     };
-  }).filter((_, i) => i !== 155 && i !== 156);
+  }).filter((_, i) => (!repair || i >= 192 - (repairBars - 1)) && i !== gapStart && i !== gapStart + 1);
+  if (repair && smoke && interval === "1min") {
+    rows.push({
+      datetime: new Date(fixtureEdge).toISOString().slice(0, 19),
+      open: 96_745, high: 96_875, low: 96_720, close: 96_780,
+    });
+  }
   return { instrument, mode, interval, asOfMs, rows };
 }
 
-async function providerHistory(interval: Interval): Promise<HistorySnapshot> {
+async function providerHistory(interval: Interval, repair: boolean): Promise<HistorySnapshot> {
   const asOfMs = Date.now();
   const query = new URLSearchParams({
-    symbol: instrument.symbol, exchange: instrument.venue, interval, timezone: "UTC", order: "asc", outputsize: "300",
+    symbol: instrument.symbol, exchange: instrument.venue, interval, timezone: "UTC", order: "asc",
+    outputsize: String(repair ? repairBars : 300),
   });
   const response = await fetch(`https://api.twelvedata.com/time_series?${query}`, {
     headers: { Authorization: `apikey ${key}` }, signal: AbortSignal.timeout(8_000),
@@ -67,13 +78,19 @@ async function providerHistory(interval: Interval): Promise<HistorySnapshot> {
   return { instrument, mode, interval, asOfMs, rows: body.values };
 }
 
-function history(interval: Interval): Promise<HistorySnapshot> {
-  if (!key) return Promise.resolve(fixtureHistory(interval));
+function history(interval: Interval, repair: boolean, smoke: boolean): Promise<HistorySnapshot> {
+  if (!key) return Promise.resolve(fixtureHistory(interval, repair, smoke));
+  const cacheKey = `${interval}:${repair}`;
   const now = Date.now();
-  const existing = cache.get(interval);
+  const existing = cache.get(cacheKey);
   if (existing && existing.until > now) return existing.value;
-  const value = providerHistory(interval);
-  cache.set(interval, { until: now + ttl, value });
+  const value = providerHistory(interval, repair);
+  cache.set(cacheKey, { until: now + (repair ? 5_000 : ttl), value });
+  void value.catch(error => {
+    if (cache.get(cacheKey)?.value !== value) return;
+    if (error instanceof HistoryError && error.status === 429) cache.set(cacheKey, { until: Date.now() + ttl, value });
+    else cache.delete(cacheKey);
+  });
   return value;
 }
 
@@ -109,22 +126,27 @@ function startUpstream() {
   setStatus("connecting");
   const url = new URL("wss://ws.twelvedata.com/v1/quotes/price");
   url.searchParams.set("apikey", key);
-  const socket = new globalThis.WebSocket(url);
+  const socket = new WebSocket(url, { handshakeTimeout: 8_000 });
   upstream = socket;
-  socket.addEventListener("open", () => {
+  subscribeTimeout = setTimeout(() => socket.terminate(), 10_000);
+  socket.on("open", () => {
     if (upstream !== socket) return;
     socket.send(JSON.stringify({ action: "subscribe", params: { symbols: `${instrument.symbol}:${instrument.venue}` } }));
     heartbeat = setInterval(() => {
-      if (socket.readyState === globalThis.WebSocket.OPEN) socket.send('{"action":"heartbeat"}');
+      if (socket.readyState === WebSocket.OPEN) socket.send('{"action":"heartbeat"}');
     }, 10_000);
   });
-  socket.addEventListener("message", event => {
-    if (upstream !== socket || typeof event.data !== "string") return;
+  socket.on("message", (data, binary) => {
+    if (upstream !== socket || binary) return;
     try {
-      const value = JSON.parse(event.data);
+      const value = JSON.parse(data.toString());
       const matches = (entry: { symbol?: string; exchange?: string } | null) =>
         entry?.symbol === instrument.symbol && entry.exchange?.toLowerCase() === instrument.venue.toLowerCase();
-      if (value.event === "subscribe-status") setStatus(Array.isArray(value.success) && value.success.some(matches) ? "subscribed" : "offline");
+      if (value.event === "subscribe-status") {
+        clearTimeout(subscribeTimeout);
+        if (Array.isArray(value.success) && value.success.some(matches)) setStatus("subscribed");
+        else socket.terminate();
+      }
       if (status === "subscribed" && value.event === "price" && matches(value)) {
         const tick = priceTick(value);
         if (tick) broadcast({ type: "tick", tick });
@@ -133,22 +155,25 @@ function startUpstream() {
       // Ignore unsupported upstream messages without logging payloads or the key.
     }
   });
-  socket.addEventListener("error", () => { if (upstream === socket) setStatus("offline"); });
-  socket.addEventListener("close", () => {
+  socket.on("error", () => socket.terminate());
+  socket.on("close", () => {
     if (upstream !== socket) return;
     clearInterval(heartbeat);
+    clearTimeout(subscribeTimeout);
     upstream = undefined;
-    setStatus("offline");
+    status = "connecting";
+    for (const client of clients.clients) client.close(1012, "Upstream disconnected");
   });
 }
 
 function stopUpstream() {
   clearInterval(heartbeat);
+  clearTimeout(subscribeTimeout);
   clearInterval(fixtureTimer);
   fixtureTimer = undefined;
   const socket = upstream;
   upstream = undefined;
-  socket?.close();
+  socket?.terminate();
   status = "connecting";
 }
 
@@ -158,22 +183,33 @@ const server = createServer(async (request, response) => {
   if (request.method !== "GET" || url.pathname !== "/api/history") return send(response, 404, { error: "Not found" });
   if (interval !== "1min" && interval !== "5min" && interval !== "15min") return send(response, 400, { error: "Invalid interval" });
   try {
-    send(response, 200, await history(interval));
+    send(response, 200, await history(interval, url.searchParams.get("repair") === "1", url.searchParams.get("smoke") === "repair"));
   } catch (error) {
     const code = error instanceof HistoryError ? error.status : 502;
     send(response, code, { error: code === 429 ? "Provider rate limit reached" : "History is unavailable" });
   }
 });
 server.on("upgrade", (request, socket, head) => {
-  if (request.url !== "/api/stream" || !allowedOrigins.has(request.headers.origin ?? "")) {
+  const smoke = !key && request.url === "/api/stream?smoke=repair";
+  if ((request.url !== "/api/stream" && request.url !== "/api/stream?smoke=repair") || !allowedOrigins.has(request.headers.origin ?? "")) {
     socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
     return;
   }
   clients.handleUpgrade(request, socket, head, client => {
+    if (smoke && clients.clients.size === 1) fixtureElapsed = 0;
+    const forceDisconnect = smoke ? setTimeout(() => {
+      client.close(1012, "Fixture interruption");
+    }, 2800) : undefined;
     client.on("error", () => client.terminate());
-    client.on("close", () => { if (clients.clients.size === 0) stopUpstream(); });
+    client.on("close", () => {
+      clearTimeout(forceDisconnect);
+      if (clients.clients.size === 0) stopUpstream();
+    });
     client.send(JSON.stringify({ type: "status", mode, status } satisfies StreamEvent));
     startUpstream();
   });
 });
-server.listen(8787, "127.0.0.1", () => console.log(`Orbis relay ready on 127.0.0.1:8787 (${mode})`));
+server.listen(port, "127.0.0.1", () => {
+  const address = server.address();
+  if (address && typeof address !== "string") console.log(`Orbis relay ready on 127.0.0.1:${address.port} (${mode})`);
+});

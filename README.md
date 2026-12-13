@@ -38,4 +38,9 @@ Run `npm run dev`, then use the demo page to drag the plot, zoom with the wheel 
 - Without a key, the relay automatically runs an accelerated, labeled synthetic replay. For private live verification, supply `TWELVE_DATA_API_KEY` only in the relay process environment and restart the relay. The dev and preview pages proxy to the loopback relay; never put the key in client code or a `VITE_` variable.
 - Switch among 1m, 5m and 15m. The same stream serves all intervals; only the history request changes. Inspect the upper strip for REST history and provisional quotes. In synthetic mode, hover over the amber band to inspect missing intervals.
 - Pan backwards, pin a candle, wait for the held count to increase, and click **Return to live**. The view should jump to the latest bars. Switching timeframes starts a fresh viewport.
-- If the stream disconnects, the page labels it offline and keeps loaded history available. Reconnect and history repair are not implemented yet.
+- If the stream disconnects, loaded history stays navigable. Orbis retries the connection (500 ms up to 15 seconds), then requests up to 32 overlapping REST candles per loaded timeframe. Returned closed candles can correct provisional bars; omitted slots remain gaps. A rate-limited repair is not retried on a timer.
+
+## Recovery and cleanup smoke checks
+
+- Start the relay without a key and open `http://localhost:5173/?smoke=repair`. This synthetic-only scenario drops the initial WebSocket once, then returns one changed closed candle on repair while leaving the amber gap unresolved. Watch Offline → Connecting → Playing, then inspect the reconciled candle.
+- Open `http://localhost:5173/?smoke=cycles` with the synthetic relay. It mounts and destroys the real chart/feed 20 times, then mounts a working chart. Only the new socket and two canvases should remain active.

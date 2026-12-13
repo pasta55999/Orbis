@@ -8,19 +8,21 @@ interface FeedCallbacks {
 }
 
 interface Transport {
-  fetchHistory(interval: Interval, signal: AbortSignal): Promise<HistorySnapshot>;
-  subscribe(receive: (event: StreamEvent) => void, onClose: () => void): () => void;
+  fetchHistory(interval: Interval, signal: AbortSignal, repair?: boolean): Promise<HistorySnapshot>;
+  subscribe(receive: (event: StreamEvent) => void, onClose: () => void, initial?: boolean): () => void;
 }
 
 const browserTransport: Transport = {
-  async fetchHistory(interval, signal) {
-    const response = await fetch(`/api/history?interval=${interval}`, { signal });
+  async fetchHistory(interval, signal, repair) {
+    const smoke = new URLSearchParams(location.search).get("smoke") === "repair";
+    const response = await fetch(`/api/history?interval=${interval}${repair ? "&repair=1" : ""}${smoke ? "&smoke=repair" : ""}`, { signal });
     if (!response.ok) throw new Error(response.status === 429 ? "History rate limit reached" : "History is unavailable");
     return await response.json() as HistorySnapshot;
   },
-  subscribe(receive, onClose) {
+  subscribe(receive, onClose, initial) {
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-    const socket = new WebSocket(`${protocol}//${location.host}/api/stream`);
+    const smoke = initial && new URLSearchParams(location.search).get("smoke") === "repair";
+    const socket = new WebSocket(`${protocol}//${location.host}/api/stream${smoke ? "?smoke=repair" : ""}`);
     const events = new AbortController();
     socket.addEventListener("message", event => receive(JSON.parse(event.data) as StreamEvent), { signal: events.signal });
     socket.addEventListener("close", onClose, { signal: events.signal });
@@ -33,28 +35,87 @@ const browserTransport: Transport = {
 
 export function createFeed(callbacks: FeedCallbacks, transport: Transport = browserTransport) {
   const stores = new Map<Interval, CandleStore>();
+  const repairs = new Map<Interval, AbortController>();
   const buffered: PriceTick[] = [];
   const bufferLimit = 65_536;
   let active: Interval = "1min";
   let loading: AbortController | undefined;
   let mode: FeedMode = "synthetic";
   let destroyed = false;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let close: (() => void) | undefined;
+  let attempt = 0;
+  let connection = 0;
+  let subscribed = false;
 
-  const close = transport.subscribe(event => {
-    if (destroyed) return;
-    if (event.type === "status") {
-      mode = event.mode;
-      callbacks.onStatus(mode, event.status);
-      return;
-    }
-    buffered.push(event.tick);
-    if (buffered.length > bufferLimit) buffered.splice(0, 1024);
-    for (const [interval, store] of stores) {
-      if (store.applyTick(event.tick) === "updated" && interval === active) {
-        callbacks.onData(active, store.bars);
+  async function repair(interval: Interval, store: CandleStore) {
+    if (repairs.has(interval)) return;
+    const request = new AbortController();
+    repairs.set(interval, request);
+    try {
+      const data = await transport.fetchHistory(interval, request.signal, true);
+      if (request.signal.aborted) return;
+      if (data.interval !== interval || data.instrument.provider !== store.instrument.provider ||
+          data.instrument.symbol !== store.instrument.symbol || data.instrument.venue !== store.instrument.venue) {
+        throw new Error("Repair source did not match");
       }
+      const result = store.applyHistory(data.rows, data.asOfMs);
+      if (active === interval) {
+        callbacks.onHistoryError(null);
+        if (result.updated) callbacks.onData(interval, store.bars);
+      }
+    } catch (error) {
+      if (!request.signal.aborted && active === interval) {
+        callbacks.onHistoryError(error instanceof Error ? error.message : "History repair is unavailable");
+      }
+    } finally {
+      if (repairs.get(interval) === request) repairs.delete(interval);
     }
-  }, () => { if (!destroyed) callbacks.onStatus(mode, "offline"); });
+  }
+
+  function abortRepairs() {
+    for (const request of repairs.values()) request.abort();
+    repairs.clear();
+  }
+
+  function connect() {
+    retry = undefined;
+    if (destroyed) return;
+    const current = ++connection;
+    subscribed = false;
+    if (current > 1) callbacks.onStatus(mode, "connecting");
+    close = transport.subscribe(event => {
+      if (destroyed || current !== connection) return;
+      if (event.type === "status") {
+        mode = event.mode;
+        callbacks.onStatus(mode, event.status);
+        if (event.status === "subscribed" && !subscribed) {
+          subscribed = true;
+          attempt = 0;
+          if (current > 1) for (const [interval, store] of stores) void repair(interval, store);
+        }
+        return;
+      }
+      buffered.push(event.tick);
+      if (buffered.length > bufferLimit) buffered.splice(0, 1024);
+      for (const [interval, store] of stores) {
+        if (store.applyTick(event.tick) === "updated" && interval === active) {
+          callbacks.onData(active, store.bars);
+        }
+      }
+    }, () => {
+      if (destroyed || current !== connection) return;
+      connection++;
+      subscribed = false;
+      close?.();
+      close = undefined;
+      abortRepairs();
+      callbacks.onStatus(mode, "offline");
+      if (!destroyed) retry = setTimeout(connect, Math.min(15_000, 500 * 2 ** attempt++));
+    }, current === 1);
+  }
+
+  connect();
 
   return {
     async setInterval(interval: Interval) {
@@ -69,6 +130,7 @@ export function createFeed(callbacks: FeedCallbacks, transport: Transport = brow
       }
       callbacks.onData(active, []);
       const request = new AbortController();
+      const requestedOn = connection;
       loading = request;
       try {
         const data = await transport.fetchHistory(interval, request.signal);
@@ -80,6 +142,7 @@ export function createFeed(callbacks: FeedCallbacks, transport: Transport = brow
         for (const tick of buffered) store.applyTick(tick);
         stores.set(interval, store);
         callbacks.onData(active, store.bars);
+        if (subscribed && requestedOn !== connection) void repair(interval, store);
       } catch (error) {
         if (!destroyed && loading === request && !request.signal.aborted) {
           callbacks.onHistoryError(error instanceof Error ? error.message : "History is unavailable");
@@ -89,8 +152,10 @@ export function createFeed(callbacks: FeedCallbacks, transport: Transport = brow
     destroy() {
       if (destroyed) return;
       destroyed = true;
+      clearTimeout(retry);
       loading?.abort();
-      close();
+      abortRepairs();
+      close?.();
       stores.clear();
       buffered.length = 0;
     },

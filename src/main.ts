@@ -39,18 +39,23 @@ function switchChart(interval: Interval) {
   });
 }
 
-const feed = createFeed({
-  onData(_interval, bars) { chart.setData(bars); },
-  onStatus(mode, status) {
-    const label = mode === "synthetic" ? "Synthetic replay" : "Twelve Data · Binance";
-    const connection = status === "subscribed" ? (mode === "live" ? "Live" : "Playing") : status === "offline" ? "Offline" : "Connecting";
-    source.textContent = `${label} · ${connection} · UTC`;
-  },
-  onHistoryError(error) {
-    historyError.hidden = !error;
-    historyError.textContent = error ?? "";
-  },
-});
+function startFeed(onSubscribed?: () => void) {
+  return createFeed({
+    onData(_interval, bars) { chart.setData(bars); },
+    onStatus(mode, status) {
+      const label = mode === "synthetic" ? "Synthetic replay" : "Twelve Data · Binance";
+      const connection = status === "subscribed" ? (mode === "live" ? "Live" : "Playing") : status === "offline" ? "Offline" : "Connecting";
+      source.textContent = `${label} · ${connection} · UTC`;
+      if (status === "subscribed") onSubscribed?.();
+    },
+    onHistoryError(error) {
+      historyError.hidden = !error;
+      historyError.textContent = error ?? "";
+    },
+  });
+}
+
+let feed: ReturnType<typeof startFeed>;
 
 function selectInterval(interval: Interval) {
   for (const button of intervalButtons) button.setAttribute("aria-pressed", String(button.dataset.interval === interval));
@@ -58,7 +63,6 @@ function selectInterval(interval: Interval) {
   void feed.setInterval(interval);
 }
 
-selectInterval("1min");
 for (const button of intervalButtons) {
   button.addEventListener("click", () => selectInterval(button.dataset.interval as Interval), { signal });
 }
@@ -67,7 +71,39 @@ document.querySelector("#zoom-out")!.addEventListener("click", () => chart.zoom(
 document.querySelector("#zoom-in")!.addEventListener("click", () => chart.zoom(0.8), { signal });
 window.addEventListener("pagehide", event => {
   if (event.persisted) return;
-  feed.destroy();
-  chart.destroy();
+  feed?.destroy();
+  chart?.destroy();
   events.abort();
 }, { signal });
+
+async function start() {
+  if (new URLSearchParams(location.search).get("smoke") === "cycles") {
+    for (let i = 0; i < 20 && !signal.aborted; i++) {
+      const connected = new Promise<void>(resolve => { feed = startFeed(resolve); });
+      selectInterval("1min");
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let finish!: () => void;
+      try {
+        await Promise.race([connected, new Promise<void>((resolve, reject) => {
+          finish = resolve;
+          signal.addEventListener("abort", finish, { once: true });
+          timer = setTimeout(() => reject(new Error("Lifecycle smoke: subscription timed out")), 5_000);
+        })]);
+      } finally {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", finish);
+        feed.destroy();
+        chart.destroy();
+      }
+    }
+    if (signal.aborted) return;
+    container.dataset.smokeCycles = "20";
+  }
+  feed = startFeed();
+  selectInterval("1min");
+}
+
+void start().catch(error => {
+  historyError.hidden = false;
+  historyError.textContent = String(error);
+});
