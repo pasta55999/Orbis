@@ -8,6 +8,7 @@ import type { Range, Viewport } from "./viewport.ts";
 export interface Inspection {
   readonly timeMs: number;
   readonly candle: Candle | null;
+  readonly pinned: boolean;
 }
 
 export function createChart(container: HTMLElement, interval: Interval = "1min") {
@@ -107,8 +108,8 @@ export function createChart(container: HTMLElement, interval: Interval = "1min")
   }
 
   function inspect(timeMs: number | null) {
-    const next = timeMs === null ? null : { timeMs, candle: candles[candleIndex(candles, timeMs, duration)] ?? null };
-    if (inspection?.timeMs !== next?.timeMs || inspection?.candle !== next?.candle) {
+    const next = timeMs === null ? null : { timeMs, candle: candles[candleIndex(candles, timeMs, duration)] ?? null, pinned };
+    if (inspection?.timeMs !== next?.timeMs || inspection?.candle !== next?.candle || inspection?.pinned !== next?.pinned) {
       inspection = next;
       for (const listener of inspectListeners) listener(next);
     }
@@ -260,6 +261,9 @@ export function createChart(container: HTMLElement, interval: Interval = "1min")
       schedule(true);
     },
     zoom,
+    getViewportRange(): Range | null {
+      return view ? { ...view.range } : null;
+    },
     returnToLive() {
       if (destroyed || !view || heldAt === null) return;
       view = updateViewport({ ...view, mode: "follow" }, bounds());

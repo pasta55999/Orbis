@@ -33,6 +33,11 @@
         </div>
         <p id="history-error" role="status" hidden></p>
         <p id="inspection" class="inspection" aria-live="polite">Point at or select a candle to inspect it.</p>
+        <div class="receipt-actions">
+          <button id="copy-receipt" class="label-button" type="button" disabled>Copy Candle Receipt</button>
+          <span id="receipt-status" role="status"></span>
+        </div>
+        <textarea id="receipt-fallback" aria-label="Candle receipt JSON" readonly hidden></textarea>
         <div id="chart" class="plot"></div>
         <ul class="legend" aria-label="Candle provenance and gaps">
           <li>REST history</li><li class="open-rest">Open REST candle</li>

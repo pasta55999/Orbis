@@ -44,3 +44,7 @@ Run `npm run dev`, then use the demo page to drag the plot, zoom with the wheel 
 
 - Start the relay without a key and open `http://localhost:5173/?smoke=repair`. This synthetic-only scenario drops the initial WebSocket once, then returns one changed closed candle on repair while leaving the amber gap unresolved. Watch Offline → Connecting → Playing, then inspect the reconciled candle.
 - Open `http://localhost:5173/?smoke=cycles` with the synthetic relay. It mounts and destroys the real chart/feed 20 times, then mounts a working chart. Only the new socket and two canvases should remain active.
+
+## Copy Candle Receipt
+
+Pin a synthetic candle by clicking it or using the arrow keys, then click **Copy Candle Receipt**. The versioned JSON records the inspected candle, UTC viewport, and provenance. If clipboard access is unavailable or denied, the same JSON is selected in a read-only field for manual copying. Hovered candles, missing intervals, and Twelve Data candles are not eligible; permission to export provider data has not been verified.

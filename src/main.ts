@@ -1,8 +1,9 @@
 /// <reference types="vite/client" />
 import "./style.css";
 import { createChart } from "./chart.ts";
-import type { Interval } from "./contracts.ts";
+import type { Candle, FeedMode, Interval } from "./contracts.ts";
 import { createFeed } from "./feed.ts";
+import { candleReceipt, copyCandleReceipt } from "./receipt.ts";
 
 const events = new AbortController();
 const { signal } = events;
@@ -12,18 +13,36 @@ const viewStatus = document.querySelector<HTMLElement>("#view-status")!;
 const catchUp = document.querySelector<HTMLButtonElement>("#catch-up")!;
 const historyError = document.querySelector<HTMLElement>("#history-error")!;
 const inspector = document.querySelector<HTMLElement>("#inspection")!;
+const copyReceipt = document.querySelector<HTMLButtonElement>("#copy-receipt")!;
+const receiptStatus = document.querySelector<HTMLElement>("#receipt-status")!;
+const receiptFallback = document.querySelector<HTMLTextAreaElement>("#receipt-fallback")!;
 const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2, minimumFractionDigits: 2 });
 const time = (ms: number) => new Date(ms).toISOString().slice(11, 16) + " UTC";
 const inspectPrompt = "Point at or select a candle to inspect it.";
 const intervalButtons = document.querySelectorAll<HTMLButtonElement>("[data-interval]");
 let chart: ReturnType<typeof createChart>;
+let receiptCandle: Candle | null = null;
+let feedMode: FeedMode | undefined;
+let copyVersion = 0;
+
+function updateReceipt(bar: Candle | null) {
+  const authorized = feedMode === "synthetic" && bar?.instrument.provider === "Synthetic";
+  receiptCandle = authorized ? bar : null;
+  copyReceipt.disabled = !receiptCandle;
+  copyVersion++;
+  receiptStatus.textContent = "";
+  receiptFallback.value = "";
+  receiptFallback.hidden = true;
+}
 
 function switchChart(interval: Interval) {
   chart?.destroy();
+  updateReceipt(null);
   inspector.textContent = inspectPrompt;
   chart = createChart(container, interval);
   chart.onInspect(selection => {
     const bar = selection?.candle;
+    updateReceipt(selection?.pinned ? bar ?? null : null);
     if (!bar) {
       inspector.textContent = selection ? `${time(selection.timeMs)} · Missing interval (no candle)` : inspectPrompt;
       return;
@@ -43,6 +62,10 @@ function startFeed(onSubscribed?: () => void) {
   return createFeed({
     onData(_interval, bars) { chart.setData(bars); },
     onStatus(mode, status) {
+      if (feedMode !== mode) {
+        feedMode = mode;
+        updateReceipt(null);
+      }
       const label = mode === "synthetic" ? "Synthetic replay" : "Twelve Data · Binance";
       const connection = status === "subscribed" ? (mode === "live" ? "Live" : "Playing") : status === "offline" ? "Offline" : "Connecting";
       source.textContent = `${label} · ${connection} · UTC`;
@@ -67,6 +90,21 @@ for (const button of intervalButtons) {
   button.addEventListener("click", () => selectInterval(button.dataset.interval as Interval), { signal });
 }
 catchUp.addEventListener("click", () => chart.returnToLive(), { signal });
+copyReceipt.addEventListener("click", async () => {
+  const range = chart.getViewportRange();
+  if (!receiptCandle || !range || feedMode !== "synthetic") return;
+  const json = candleReceipt(receiptCandle, range, feedMode);
+  const version = ++copyVersion;
+  const copied = await copyCandleReceipt(json, navigator.clipboard);
+  if (signal.aborted || copyVersion !== version) return;
+  receiptFallback.hidden = copied;
+  receiptFallback.value = copied ? "" : json;
+  receiptStatus.textContent = copied ? "Candle receipt copied." : "Clipboard unavailable. Copy the selected JSON.";
+  if (!copied) {
+    receiptFallback.focus();
+    receiptFallback.select();
+  }
+}, { signal });
 document.querySelector("#zoom-out")!.addEventListener("click", () => chart.zoom(1.25), { signal });
 document.querySelector("#zoom-in")!.addEventListener("click", () => chart.zoom(0.8), { signal });
 window.addEventListener("pagehide", event => {
