@@ -69,8 +69,12 @@ function updateLifecycle(selection: Inspection | null) {
       const label = document.createElement("dt");
       const value = document.createElement("dd");
       label.textContent = field;
-      value.textContent = `${before[field]} → ${after[field]}`;
-      if (before[field] !== after[field]) value.className = "lifecycle-changed";
+      const changed = before[field] !== after[field];
+      const from = number.format(before[field]);
+      const to = number.format(after[field]);
+      value.textContent = changed && from === to
+        ? `${before[field]} → ${after[field]}` : `${from} → ${to}`;
+      if (changed) value.className = "lifecycle-changed";
       row.append(label, value);
       return row;
     }));
