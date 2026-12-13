@@ -28,9 +28,11 @@ export function createChart(container: HTMLElement, interval: Interval = "1min")
   const events = new AbortController();
   const { signal } = events;
   const inspectListeners = new Set<(inspection: Inspection | null) => void>();
+  const viewListeners = new Set<(state: { held: boolean; newBars: number }) => void>();
   const duration = intervalMs[interval];
   let candles: readonly Candle[] = [];
   let view: Viewport | null = null;
+  let heldAt: number | null = null;
   let inspection: Inspection | null = null;
   let point: { x: number; y: number } | null = null;
   let drag: { id: number; x: number; from: Range | null; moved: boolean } | null = null;
@@ -130,9 +132,19 @@ export function createChart(container: HTMLElement, interval: Interval = "1min")
 
   function move(range: Range) {
     if (!view) return;
+    if (view.mode === "follow") heldAt = candles.at(-1)?.startMs ?? null;
     view = { range, mode: "hold" };
     if (!pinned) inspect(point && inPlot(point) ? timeAt(point.x) : null);
+    notifyView();
     schedule(true);
+  }
+
+  function notifyView() {
+    const state = {
+      held: heldAt !== null,
+      newBars: heldAt === null ? 0 : candles.length - lowerBound(candles, heldAt + duration),
+    };
+    for (const listener of viewListeners) listener(state);
   }
 
   function zoom(factor: number, x?: number) {
@@ -234,6 +246,7 @@ export function createChart(container: HTMLElement, interval: Interval = "1min")
       candles = data;
       if (!candles.length) {
         view = null;
+        heldAt = null;
         drag = null;
         pinned = false;
         point = null;
@@ -243,9 +256,24 @@ export function createChart(container: HTMLElement, interval: Interval = "1min")
         view = updateViewport(view ?? { range: { from: domain.to - 64 * duration, to: domain.to }, mode: "follow" }, domain);
         inspect(pinned && inspection ? inspection.timeMs : point && inPlot(point) ? timeAt(point.x) : null);
       }
+      notifyView();
       schedule(true);
     },
     zoom,
+    returnToLive() {
+      if (destroyed || !view || heldAt === null) return;
+      view = updateViewport({ ...view, mode: "follow" }, bounds());
+      heldAt = null;
+      pinned = false;
+      point = null;
+      inspect(null);
+      notifyView();
+      schedule(true);
+    },
+    onViewChange(listener: (state: { held: boolean; newBars: number }) => void) {
+      if (!destroyed) viewListeners.add(listener);
+      return () => viewListeners.delete(listener);
+    },
     onInspect(listener: (inspection: Inspection | null) => void) {
       if (!destroyed) inspectListeners.add(listener);
       return () => inspectListeners.delete(listener);
@@ -258,6 +286,7 @@ export function createChart(container: HTMLElement, interval: Interval = "1min")
       observer.disconnect();
       events.abort();
       inspectListeners.clear();
+      viewListeners.clear();
       candles = [];
       view = frame = inspection = point = drag = null;
       for (const canvas of [base, overlay]) {

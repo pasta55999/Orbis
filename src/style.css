@@ -35,6 +35,7 @@ h2 { font-size: 23px; margin-top: 3px; }
 
 .eyebrow { color: #83ecd0; font-size: 13px; }
 .actions { display: flex; gap: 6px; }
+.chart-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
 button {
   width: 40px;
   height: 40px;
@@ -48,6 +49,10 @@ button {
 }
 
 button:hover { background: #24405a; }
+.label-button { width: auto; height: 34px; padding: 0 10px; font-size: 13px; }
+.label-button[aria-pressed="true"] { border-color: #83ecd0; color: #83ecd0; }
+#view-status, #history-error { font-size: 13px; color: #ffc478; }
+#history-error { margin-top: 10px; }
 button:focus-visible, canvas:focus-visible { outline: 2px solid #83ecd0; outline-offset: 2px; }
 .inspection { margin-top: 12px; min-height: 2.75em; color: #d4e2ef; font-size: 13px; }
 
@@ -55,3 +60,9 @@ button:focus-visible, canvas:focus-visible { outline: 2px solid #83ecd0; outline
 .plot canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .plot canvas:last-child { touch-action: none; cursor: crosshair; }
 .hint { margin: 12px 0 0; font-size: 13px; }
+.legend { display: flex; flex-wrap: wrap; gap: 5px 15px; padding: 0; margin: 6px 0 0; list-style: none; color: #d4e2ef; font-size: 12px; }
+.legend li::before { content: ""; display: inline-block; width: 10px; height: 3px; margin: 0 5px 3px 0; background: #4f6983; }
+.legend .open-rest::before { background: #e6edf5; }
+.legend .quote::before { background: #8ab7ff; }
+.legend .gap::before { background: #ffc478; }
+.legend .repaired::before { background: #b8a3ff; }

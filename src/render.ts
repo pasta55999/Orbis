@@ -1,5 +1,5 @@
 import type { Candle } from "./contracts.ts";
-import { project } from "./viewport.ts";
+import { lowerBound, project } from "./viewport.ts";
 import type { Range } from "./viewport.ts";
 
 export interface Plot {
@@ -56,13 +56,25 @@ export function paintChart(ctx: CanvasRenderingContext2D, frame: Frame): void {
     line(ctx, at, y.from, at, y.from + 4);
     ctx.fillText(axisTime.format(t), Math.max(x.from + 17, Math.min(x.to - 17, at)), y.from + 15);
   }
-  if (!price) return;
   ctx.save();
   ctx.beginPath();
   ctx.rect(x.from, y.to, x.to - x.from, y.from - y.to);
   ctx.clip();
+  const start = Math.max(1, lowerBound(candles, time.from));
+  const stop = Math.min(candles.length, lowerBound(candles, time.to) + 1);
+  for (let i = start; i < stop; i++) {
+    const gapStart = candles[i - 1].startMs + duration;
+    const gapEnd = candles[i].startMs;
+    if (gapEnd <= gapStart) continue;
+    const left = project(gapStart, time, x);
+    const right = project(gapEnd, time, x);
+    ctx.fillStyle = "#ffc47826";
+    ctx.fillRect(left, y.to, right - left, y.from - y.to);
+    ctx.fillStyle = "#ffc478";
+    ctx.fillRect(left, y.to, right - left, 3);
+  }
   const body = Math.max(1, Math.min(18, (x.to - x.from) * duration / (time.to - time.from) * 0.66));
-  for (let i = first; i < end; i++) {
+  for (let i = first; price && i < end; i++) {
     const bar = candles[i];
     const cx = project(bar.startMs + duration / 2, time, x);
     const open = project(bar.open, price, y);
@@ -70,6 +82,9 @@ export function paintChart(ctx: CanvasRenderingContext2D, frame: Frame): void {
     ctx.fillStyle = ctx.strokeStyle = bar.close >= bar.open ? "#42d9ac" : "#ff7888";
     line(ctx, cx, project(bar.high, price, y), cx, project(bar.low, price, y));
     ctx.fillRect(cx - body / 2, Math.min(open, close), body, Math.max(1, Math.abs(close - open)));
+    ctx.fillStyle = bar.reconciled ? "#b8a3ff" : bar.origin === "quote" ? "#8ab7ff" : bar.provisional ? "#e6edf5" : "#4f6983";
+    const slot = body / 0.66;
+    ctx.fillRect(cx - slot * 0.43, y.to, slot * 0.86, 3);
   }
   ctx.restore();
 }

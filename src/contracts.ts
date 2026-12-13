@@ -12,6 +12,20 @@ export interface PriceTick {
   readonly price: number;
 }
 
+export type FeedMode = "live" | "synthetic";
+export type StreamStatus = "connecting" | "subscribed" | "offline";
+export type StreamEvent =
+  | { type: "status"; mode: FeedMode; status: StreamStatus }
+  | { type: "tick"; tick: PriceTick };
+
+export interface HistorySnapshot {
+  readonly instrument: Instrument;
+  readonly mode: FeedMode;
+  readonly interval: Interval;
+  readonly asOfMs: number;
+  readonly rows: readonly unknown[];
+}
+
 export interface Ohlcv {
   readonly open: number;
   readonly high: number;

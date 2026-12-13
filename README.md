@@ -2,7 +2,7 @@
 
 *A complete view of the market*
 
-Orbis is a framework-independent financial charting library built from scratch. The demo draws synthetic one-minute candles. The app's live relay is not implemented yet.
+Orbis is a framework-independent financial charting library built from scratch. The demo shows BTC/USD at 1, 5 or 15 minutes, with a provenance strip, missing intervals and a held chart view.
 
 ## Run locally
 
@@ -10,6 +10,8 @@ Use Node.js 24 and npm.
 
 ```sh
 npm ci
+npm run relay
+# In another terminal:
 npm run dev
 ```
 
@@ -21,7 +23,7 @@ Open [http://localhost:5173](http://localhost:5173). To check TypeScript and bui
 2. Open the dev page and look for the Orbis heading and tagline.
 3. Once an event key is available, verify intraday OHLC at 1, 5, and 15 minutes and a successful WebSocket subscription with at least one price event for the same instrument and venue. Check permission to display the data separately.
 
-The session preflight confirmed Twelve Data history at all three intervals and a live WebSocket price for BTC/USD on Binance. Display permission was not verified. Keep `TWELVE_DATA_API_KEY` server-side when the relay is added.
+The session preflight confirmed Twelve Data history at all three intervals and a live WebSocket price for BTC/USD on Binance. Display permission was not verified.
 
 ## Candle store smoke check
 
@@ -30,3 +32,10 @@ Run `npm test` for deterministic history validation, quote bucketing, REST recon
 ## Historical chart smoke check
 
 Run `npm run dev`, then use the demo page to drag the plot, zoom with the wheel and buttons, click a candle, and step through candles with the arrow keys. Escape clears the pinned candle. Narrow the browser window to check sizing. The chart API takes sorted candles from the store; style its container to give it a size and stack the two canvases as in `src/style.css`. Call `destroy()` when removing the chart.
+
+## Live/Lens/Hold smoke check
+
+- Without a key, the relay automatically runs an accelerated, labeled synthetic replay. For private live verification, supply `TWELVE_DATA_API_KEY` only in the relay process environment and restart the relay. The dev and preview pages proxy to the loopback relay; never put the key in client code or a `VITE_` variable.
+- Switch among 1m, 5m and 15m. The same stream serves all intervals; only the history request changes. Inspect the upper strip for REST history and provisional quotes. In synthetic mode, hover over the amber band to inspect missing intervals.
+- Pan backwards, pin a candle, wait for the held count to increase, and click **Return to live**. The view should jump to the latest bars. Switching timeframes starts a fresh viewport.
+- If the stream disconnects, the page labels it offline and keeps loaded history available. Reconnect and history repair are not implemented yet.

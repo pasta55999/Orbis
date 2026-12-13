@@ -1,43 +1,73 @@
 /// <reference types="vite/client" />
 import "./style.css";
-import { CandleStore } from "./candles.ts";
 import { createChart } from "./chart.ts";
-
-const duration = 60_000;
-const startMs = Date.UTC(2025, 0, 1, 8);
-const store = new CandleStore({ provider: "Synthetic", symbol: "BTC/USD", venue: "Example" }, "1min");
-let prior = 96_350;
-const history = Array.from({ length: 192 }, (_, i) => {
-  const open = prior;
-  const close = open + 2 + 8 * Math.sin(i / 15) + 18 * Math.sin(i * 1.7) + 11 * Math.cos(i * 2.3);
-  prior = close;
-  return {
-    datetime: new Date(startMs + i * duration).toISOString().slice(0, 19),
-    open,
-    high: Math.max(open, close) + 5 + 8 * Math.abs(Math.sin(i * 1.1)),
-    low: Math.min(open, close) - 5 - 8 * Math.abs(Math.cos(i * 0.9)),
-    close,
-  };
-}).filter((_, i) => i !== 155 && i !== 156);
-store.applyHistory(history, startMs + 192 * duration);
+import type { Interval } from "./contracts.ts";
+import { createFeed } from "./feed.ts";
 
 const events = new AbortController();
 const { signal } = events;
-const chart = createChart(document.querySelector<HTMLElement>("#chart")!);
+const container = document.querySelector<HTMLElement>("#chart")!;
+const source = document.querySelector<HTMLElement>("#source")!;
+const viewStatus = document.querySelector<HTMLElement>("#view-status")!;
+const catchUp = document.querySelector<HTMLButtonElement>("#catch-up")!;
+const historyError = document.querySelector<HTMLElement>("#history-error")!;
 const inspector = document.querySelector<HTMLElement>("#inspection")!;
 const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2, minimumFractionDigits: 2 });
 const time = (ms: number) => new Date(ms).toISOString().slice(11, 16) + " UTC";
-chart.onInspect(selection => {
-  const bar = selection?.candle;
-  inspector.textContent = bar
-    ? `${time(bar.startMs)} · O ${number.format(bar.open)} · H ${number.format(bar.high)} · L ${number.format(bar.low)} · C ${number.format(bar.close)}`
-    : selection ? `${time(selection.timeMs)} · No candle in this interval` : "Point at or select a candle to inspect it.";
+const inspectPrompt = "Point at or select a candle to inspect it.";
+const intervalButtons = document.querySelectorAll<HTMLButtonElement>("[data-interval]");
+let chart: ReturnType<typeof createChart>;
+
+function switchChart(interval: Interval) {
+  chart?.destroy();
+  inspector.textContent = inspectPrompt;
+  chart = createChart(container, interval);
+  chart.onInspect(selection => {
+    const bar = selection?.candle;
+    if (!bar) {
+      inspector.textContent = selection ? `${time(selection.timeMs)} · Missing interval (no candle)` : inspectPrompt;
+      return;
+    }
+    const provenance = bar.reconciled ? (bar.valuesChanged ? "Reconciled · Values corrected" : "Reconciled · Values unchanged")
+      : bar.origin === "quote" ? "Provisional quotes" : bar.provisional ? "Open REST candle" : "REST history";
+    inspector.textContent = `${time(bar.startMs)} · ${provenance} · O ${number.format(bar.open)} · H ${number.format(bar.high)} · L ${number.format(bar.low)} · C ${number.format(bar.close)}`;
+  });
+  chart.onViewChange(({ held, newBars }) => {
+    catchUp.hidden = !held;
+    const label = held ? `Held · ${newBars} new ${newBars === 1 ? "bar" : "bars"}` : "Following latest";
+    if (viewStatus.textContent !== label) viewStatus.textContent = label;
+  });
+}
+
+const feed = createFeed({
+  onData(_interval, bars) { chart.setData(bars); },
+  onStatus(mode, status) {
+    const label = mode === "synthetic" ? "Synthetic replay" : "Twelve Data · Binance";
+    const connection = status === "subscribed" ? (mode === "live" ? "Live" : "Playing") : status === "offline" ? "Offline" : "Connecting";
+    source.textContent = `${label} · ${connection} · UTC`;
+  },
+  onHistoryError(error) {
+    historyError.hidden = !error;
+    historyError.textContent = error ?? "";
+  },
 });
-chart.setData(store.bars);
+
+function selectInterval(interval: Interval) {
+  for (const button of intervalButtons) button.setAttribute("aria-pressed", String(button.dataset.interval === interval));
+  switchChart(interval);
+  void feed.setInterval(interval);
+}
+
+selectInterval("1min");
+for (const button of intervalButtons) {
+  button.addEventListener("click", () => selectInterval(button.dataset.interval as Interval), { signal });
+}
+catchUp.addEventListener("click", () => chart.returnToLive(), { signal });
 document.querySelector("#zoom-out")!.addEventListener("click", () => chart.zoom(1.25), { signal });
 document.querySelector("#zoom-in")!.addEventListener("click", () => chart.zoom(0.8), { signal });
 window.addEventListener("pagehide", event => {
   if (event.persisted) return;
+  feed.destroy();
   chart.destroy();
   events.abort();
 }, { signal });

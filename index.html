@@ -14,7 +14,7 @@
       <section class="panel" aria-labelledby="instrument">
         <header class="toolbar">
           <div>
-            <p class="eyebrow">Synthetic history · 1 minute · UTC</p>
+            <p id="source" class="eyebrow" role="status">Connecting to relay · UTC</p>
             <h2 id="instrument">BTC/USD</h2>
           </div>
           <div class="actions">
@@ -22,8 +22,22 @@
             <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
           </div>
         </header>
+        <div class="chart-controls">
+          <div class="actions" aria-label="Candle timeframe" role="group">
+            <button class="label-button" data-interval="1min" aria-pressed="true">1m</button>
+            <button class="label-button" data-interval="5min" aria-pressed="false">5m</button>
+            <button class="label-button" data-interval="15min" aria-pressed="false">15m</button>
+          </div>
+          <button id="catch-up" class="label-button" type="button" hidden>Return to live</button>
+          <span id="view-status" role="status">Following latest</span>
+        </div>
+        <p id="history-error" role="status" hidden></p>
         <p id="inspection" class="inspection" aria-live="polite">Point at or select a candle to inspect it.</p>
         <div id="chart" class="plot"></div>
+        <ul class="legend" aria-label="Candle provenance and gaps">
+          <li>REST history</li><li class="open-rest">Open REST candle</li>
+          <li class="quote">Provisional quotes</li><li class="gap">Missing interval</li><li class="repaired">Reconciled</li>
+        </ul>
       </section>
       <p class="hint">Drag to pan · Scroll or use + / − to zoom · Click or use arrow keys to inspect · Times in UTC</p>
     </main>
