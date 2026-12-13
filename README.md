@@ -4,6 +4,22 @@
 
 Orbis is a framework-independent financial charting library built from scratch. The demo shows BTC/USD at 1, 5 or 15 minutes, with a provenance strip, missing intervals and a held chart view.
 
+## Screenshots
+
+All screenshots below were captured in **Synthetic replay** mode (no live provider data).
+
+### Live chart, provenance strip, and candle inspection
+
+![Orbis desktop chart showing BTC/USD synthetic replay, provenance strip, missing intervals, and a pinned candle](docs/screenshots/desktop-chart.png)
+
+### Reconciliation after reconnect (`?smoke=repair`)
+
+![Orbis chart showing a reconciled candle pinned in the inspector alongside an unresolved missing-interval gap](docs/screenshots/reconciled-candle.png)
+
+### Responsive narrow layout
+
+<img src="docs/screenshots/mobile-chart.png" alt="Orbis responsive mobile layout" width="320" />
+
 ## Run locally
 
 Use Node.js 24 and npm.
