@@ -86,7 +86,7 @@ test("each native timeframe buckets by UTC, and only a bounded tail accepts late
   }
 });
 
-test("history and live append respect retention; oversized quote buckets request repair", () => {
+test("history and live append respect retention; closed history can repair an oversized quote bucket", () => {
   const store = new CandleStore(instrument, "1min", { maxBars: 3, maxTicksPerBucket: 2 });
   store.applyHistory(Array.from({ length: 5 }, (_, i) => row(i)), start + 5 * minute);
   assert.deepEqual(store.bars.map(bar => bar.startMs), [2, 3, 4].map(i => start + i * minute));

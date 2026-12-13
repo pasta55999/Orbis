@@ -117,7 +117,11 @@ test("reconnect backs off, repairs after subscription, and ignores omitted bucke
   assert.equal(h.requests.length, 1);
   h.subscribed();
   assert.deepEqual(h.statuses.slice(-3), ["offline", "connecting", "subscribed"]);
-  assert.equal(h.requests[1].repair, true);
+  assert.deepEqual(h.requests.map(({ interval, repair }) => [interval, repair]), [
+    ["1min", undefined], ["1min", true],
+  ]);
+  h.subscribed();
+  assert.equal(h.requests.length, 2, "duplicate subscribed status must not request another repair");
   h.tick(125_000, 20);
   h.respond(1, true);
   await Promise.resolve();
