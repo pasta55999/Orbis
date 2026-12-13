@@ -291,3 +291,31 @@ test("healthy rollover coalesces close repair and applies only returned closed b
   h.feed.destroy();
   assert(h.requests[2].signal.aborted);
 });
+
+test("a rollover replayed from buffered quotes queues active-timeframe confirmation", async context => {
+  context.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const h = harness();
+  h.subscribed();
+  const initial = h.feed.setInterval("1min");
+  h.respond(0);
+  await initial;
+  h.tick(60_000, 10);
+  h.tick(305_000, 20);
+  const selected = h.feed.setInterval("5min");
+  h.respond(1);
+  await selected;
+  assert.equal(h.frames.at(-1)?.bars.find(bar => bar.startMs === h.t)?.provisional, true);
+  h.tick(306_000, 21);
+  assert.equal(h.frames.at(-1)?.bars.at(-1)?.close, 21);
+  context.mock.timers.tick(1_999);
+  assert.equal(h.requests.length, 2);
+  context.mock.timers.tick(1);
+  assert.deepEqual(h.requests.map(({ interval, repair }) => [interval, repair]), [
+    ["1min", undefined], ["5min", undefined], ["5min", true],
+  ]);
+  h.respond(2, true);
+  await Promise.resolve();
+  assert.equal(h.frames.at(-1)?.bars.find(bar => bar.startMs === h.t)?.provisional, false);
+  assert.equal(h.frames.at(-1)?.bars.at(-1)?.provisional, true);
+  h.feed.destroy();
+});

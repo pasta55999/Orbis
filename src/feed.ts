@@ -102,6 +102,16 @@ export function createFeed(callbacks: FeedCallbacks, transport: Transport = brow
     }, Math.max(2_000, nextConfirmationAt - Date.now()));
   }
 
+  function applyTick(store: CandleStore, tick: PriceTick) {
+    const previous = store.bars.at(-1);
+    const updated = store.applyTick(tick) === "updated";
+    if (updated && subscribed && store.interval === active && previous?.provisional &&
+        tick.timeMs >= previous.startMs + intervalMs[store.interval]) {
+      scheduleConfirmation(store.interval, store);
+    }
+    return updated;
+  }
+
   function connect() {
     retry = undefined;
     if (destroyed) return;
@@ -135,11 +145,7 @@ export function createFeed(callbacks: FeedCallbacks, transport: Transport = brow
       buffered.push(event.tick);
       if (buffered.length > bufferLimit) buffered.splice(0, 1024);
       for (const [interval, store] of stores) {
-        const previous = store.bars.at(-1);
-        if (store.applyTick(event.tick) === "updated" && interval === active) {
-          if (subscribed && previous?.provisional && event.tick.timeMs >= previous.startMs + intervalMs[interval]) {
-            scheduleConfirmation(interval, store);
-          }
+        if (applyTick(store, event.tick) && interval === active) {
           callbacks.onData(active, store.bars);
         }
       }
@@ -190,7 +196,7 @@ export function createFeed(callbacks: FeedCallbacks, transport: Transport = brow
       const store = new CandleStore(data.instrument, interval);
       store.applyHistory(data.rows, data.asOfMs);
       if (!store.bars.length) throw new Error("History contained no usable candles");
-      for (const tick of buffered) store.applyTick(tick);
+      for (const tick of buffered) applyTick(store, tick);
       stores.set(interval, store);
       callbacks.onData(active, store.bars);
       if (subscribed && requestedOn !== connection) void repair(interval, store);
