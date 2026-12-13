@@ -39,10 +39,12 @@ Run `npm run dev`, then use the demo page to drag the plot, zoom with the wheel 
 - Switch among 1m, 5m and 15m. The same stream serves all intervals; only the history request changes. Inspect the upper strip for REST history and provisional quotes. In synthetic mode, hover over the amber band to inspect missing intervals.
 - Pan backwards, pin a candle, wait for the held count to increase, and click **Return to live**. The view should jump to the latest bars. Switching timeframes starts a fresh viewport.
 - If the stream disconnects, loaded history stays navigable. Orbis retries the connection (500 ms up to 15 seconds), then requests up to 32 overlapping REST candles per loaded timeframe. Returned closed candles can correct provisional bars; omitted slots remain gaps. A rate-limited repair is not retried on a timer.
+- While connected, a rollover queues a short delayed confirmation for the active timeframe, at most once a minute per browser. The relay shares in-flight history and caps real REST requests to four per rolling minute across clients. Missing and still-open rows are not confirmed; provider publication delays can leave bars provisional until a later overlap.
 
 ## Recovery and cleanup smoke checks
 
 - Start the relay without a key and open `http://localhost:5173/?smoke=repair`. This synthetic-only scenario drops the initial WebSocket once, then returns one changed closed candle on repair while leaving the amber gap unresolved. Watch Offline → Connecting → Playing, then inspect the reconciled candle.
+- With the same keyless relay freshly started, open `http://localhost:5173/?smoke=confirm` to see that correction during ordinary rollover without dropping the socket.
 - Open `http://localhost:5173/?smoke=cycles` with the synthetic relay. It mounts and destroys the real chart/feed 20 times, then mounts a working chart. Only the new socket and two canvases should remain active.
 
 ## Copy Candle Receipt

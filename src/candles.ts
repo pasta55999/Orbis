@@ -89,7 +89,7 @@ export class CandleStore {
     return this.#bars;
   }
 
-  applyHistory(rows: Iterable<unknown>, receivedAtMs: number): HistoryResult {
+  applyHistory(rows: Iterable<unknown>, receivedAtMs: number, closedOnly = false): HistoryResult {
     const result = { updated: 0, invalid: 0, conflicts: 0 };
     const received = new Map<number, Ohlcv & { startMs: number }>();
     for (const raw of rows) {
@@ -107,6 +107,7 @@ export class CandleStore {
     for (const row of received.values()) {
       const prior = byStart.get(row.startMs);
       const provisional = row.startMs + this.#durationMs > receivedAtMs;
+      if (closedOnly && provisional) continue;
       if (provisional && prior && (prior.origin === "quote" || !prior.provisional)) continue;
       const changed = prior !== undefined && !sameValues(prior, row);
       if (prior?.origin === "provider" && prior.provisional === provisional && !changed) continue;

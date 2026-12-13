@@ -1,4 +1,5 @@
 import { CandleStore } from "./candles.ts";
+import { intervalMs } from "./contracts.ts";
 import type { Candle, FeedMode, HistorySnapshot, Interval, PriceTick, StreamEvent, StreamStatus } from "./contracts.ts";
 
 interface FeedCallbacks {
@@ -14,8 +15,9 @@ interface Transport {
 
 const browserTransport: Transport = {
   async fetchHistory(interval, signal, repair) {
-    const smoke = new URLSearchParams(location.search).get("smoke") === "repair";
-    const response = await fetch(`/api/history?interval=${interval}${repair ? "&repair=1" : ""}${smoke ? "&smoke=repair" : ""}`, { signal });
+    const smoke = new URLSearchParams(location.search).get("smoke");
+    const fixture = smoke === "repair" || smoke === "confirm" ? `&smoke=${smoke}` : "";
+    const response = await fetch(`/api/history?interval=${interval}${repair ? "&repair=1" : ""}${fixture}`, { signal });
     if (!response.ok) throw new Error(response.status === 429 ? "History rate limit reached" : "History is unavailable");
     return await response.json() as HistorySnapshot;
   },
@@ -47,8 +49,10 @@ export function createFeed(callbacks: FeedCallbacks, transport: Transport = brow
   let attempt = 0;
   let connection = 0;
   let subscribed = false;
+  let confirmation: ReturnType<typeof setTimeout> | undefined;
+  let nextConfirmationAt = 0;
 
-  async function repair(interval: Interval, store: CandleStore) {
+  async function repair(interval: Interval, store: CandleStore, closedOnly = false) {
     if (repairs.has(interval)) return;
     const request = new AbortController();
     repairs.set(interval, request);
@@ -59,7 +63,7 @@ export function createFeed(callbacks: FeedCallbacks, transport: Transport = brow
           data.instrument.symbol !== store.instrument.symbol || data.instrument.venue !== store.instrument.venue) {
         throw new Error("Repair source did not match");
       }
-      const result = store.applyHistory(data.rows, data.asOfMs);
+      const result = store.applyHistory(data.rows, data.asOfMs, closedOnly);
       if (active === interval) {
         callbacks.onHistoryError(null);
         if (result.updated) callbacks.onData(interval, store.bars);
@@ -76,6 +80,21 @@ export function createFeed(callbacks: FeedCallbacks, transport: Transport = brow
   function abortRepairs() {
     for (const request of repairs.values()) request.abort();
     repairs.clear();
+  }
+
+  function cancelConfirmation() {
+    clearTimeout(confirmation);
+    confirmation = undefined;
+  }
+
+  function scheduleConfirmation(interval: Interval, store: CandleStore) {
+    if (confirmation !== undefined) return;
+    confirmation = setTimeout(() => {
+      confirmation = undefined;
+      if (!subscribed || active !== interval || repairs.has(interval)) return;
+      nextConfirmationAt = Date.now() + 60_000;
+      void repair(interval, store, true);
+    }, Math.max(2_000, nextConfirmationAt - Date.now()));
   }
 
   function connect() {
@@ -99,7 +118,11 @@ export function createFeed(callbacks: FeedCallbacks, transport: Transport = brow
       buffered.push(event.tick);
       if (buffered.length > bufferLimit) buffered.splice(0, 1024);
       for (const [interval, store] of stores) {
+        const previous = store.bars.at(-1);
         if (store.applyTick(event.tick) === "updated" && interval === active) {
+          if (subscribed && previous?.provisional && event.tick.timeMs >= previous.startMs + intervalMs[interval]) {
+            scheduleConfirmation(interval, store);
+          }
           callbacks.onData(active, store.bars);
         }
       }
@@ -109,6 +132,7 @@ export function createFeed(callbacks: FeedCallbacks, transport: Transport = brow
       subscribed = false;
       close?.();
       close = undefined;
+      cancelConfirmation();
       abortRepairs();
       callbacks.onStatus(mode, "offline");
       if (!destroyed) retry = setTimeout(connect, Math.min(15_000, 500 * 2 ** attempt++));
@@ -121,6 +145,7 @@ export function createFeed(callbacks: FeedCallbacks, transport: Transport = brow
     async setInterval(interval: Interval) {
       if (destroyed) return;
       active = interval;
+      cancelConfirmation();
       loading?.abort();
       callbacks.onHistoryError(null);
       const cached = stores.get(interval);
@@ -153,6 +178,7 @@ export function createFeed(callbacks: FeedCallbacks, transport: Transport = brow
       if (destroyed) return;
       destroyed = true;
       clearTimeout(retry);
+      cancelConfirmation();
       loading?.abort();
       abortRepairs();
       close?.();

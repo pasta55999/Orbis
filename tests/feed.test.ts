@@ -143,3 +143,38 @@ test("destroy closes the stream once and ignores pending history and late ticks"
   assert.equal(h.closed(), 1);
   assert.deepEqual(h.frames, [{ interval: "1min", bars: [] }]);
 });
+
+test("healthy rollover coalesces close repair and applies only returned closed bars", async context => {
+  context.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const h = harness();
+  const initial = h.feed.setInterval("1min");
+  h.respond(0);
+  await initial;
+  h.subscribed();
+  h.tick(30_000, 10);
+  h.tick(125_000, 20);
+  h.tick(126_000, 21);
+  context.mock.timers.tick(2_000);
+  assert.equal(h.requests.length, 2);
+  assert.equal(h.requests[1].repair, true);
+  h.requests[1].resolve({
+    interval: "1min", mode: "synthetic", instrument: { provider: "Fixture", symbol: "BTC/USD", venue: "Example" },
+    asOfMs: h.t + 126_000,
+    rows: [{ datetime: "2025-01-01 08:00:00", open: 10, high: 30, low: 9, close: 15 },
+      { datetime: "2025-01-01 08:02:00", open: 20, high: 99, low: 19, close: 22 }],
+  });
+  await Promise.resolve();
+  const bars = h.frames.at(-1)!.bars;
+  assert.equal(bars.find(b => b.startMs === h.t)?.high, 30);
+  assert.equal(bars.find(b => b.startMs === h.t)?.provisional, false);
+  assert.equal(bars.some(b => b.startMs === h.t + 60_000), false);
+  assert.equal(bars.at(-1)?.high, 21);
+  h.tick(185_000, 23);
+  context.mock.timers.tick(59_999);
+  assert.equal(h.requests.length, 2);
+  context.mock.timers.tick(1);
+  assert.equal(h.requests.length, 3);
+  assert.equal(h.subscriptions(), 1);
+  h.feed.destroy();
+  assert(h.requests[2].signal.aborted);
+});
